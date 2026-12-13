@@ -3,24 +3,37 @@
     uv run python -m basic_units.run --config configs/x.yaml [--set key=value ...]
 
 Writes a run dir with config.yaml (fully resolved, so `--config <run dir>/config.yaml` repeats the
-run), meta.json (git SHA, seed, versions) and metrics.jsonl. So far (M0) a run only logs one draw
-from each RNG as step 0, which shows whether two runs share a seed. The online loop comes in M2.
+run), meta.json (git SHA, seed, versions) and metrics.jsonl. So far (M1) a run generates the world's
+stream and logs one row describing it. The online loop and its metrics come in M2.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import random
 from pathlib import Path
 
-import numpy as np
-import torch
 import yaml
 
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import run_metadata, seed_everything
 from basic_units.utils.runs import MetricsLog, new_run_dir
+from basic_units.world.generator import Stream, generate
+from basic_units.world.motifs import MOTIF_NAMES
+
+
+def describe(stream: Stream) -> dict[str, float]:
+    """How often each motif started, and next-step MSE of the oracle and of persistence."""
+    out = {
+        f"onsets/{name}": int(((stream.motif == i) & (stream.step == 0)).sum())
+        for i, name in enumerate(MOTIF_NAMES)
+    }
+    predictions = {"oracle": stream.oracle[:-1], "persistence": stream.obs[:-1]}
+    for who, predicted in predictions.items():
+        error = (predicted - stream.obs[1:]) ** 2
+        for group, channels in stream.groups.items():
+            out[f"mse/{who}/{group}"] = float(error[:, channels].mean())
+    return out
 
 
 def run(cfg: dict, name: str) -> Path:
@@ -31,13 +44,9 @@ def run(cfg: dict, name: str) -> Path:
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
 
     seed_everything(cfg["seed"])
+    stream = generate(cfg["world"], cfg["seed"])
     with MetricsLog(out / "metrics.jsonl") as log:
-        log.write(
-            0,
-            rng_python=random.random(),
-            rng_numpy=np.random.rand(),
-            rng_torch=torch.rand(()),
-        )
+        log.write(len(stream.obs), **describe(stream))
     return out
 
 
