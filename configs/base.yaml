@@ -20,11 +20,11 @@ linear_ar:              # least squares on the last `order` observations (SPEC �
   ridge: 1.0
 
 slow:                   # SPEC §4.1: the slow, leaky unit
-  hidden: 64
+  hidden: 128
   dt: 1.0
-  tau_init: [1.5, 8.0]  # range of starting time constants, in steps
+  tau_init: [1.1, 3.0]  # range of starting time constants, in steps
   learn_tau: true
-  lr: 0.003             # Adam
+  lr: 0.0005            # Adam
   clip: 1.0             # gradient norm
   window: 8             # PROVISIONAL, §9.2: backprop reaches back this many steps
   every: 1              # PROVISIONAL, §9.2: one update per this many steps
