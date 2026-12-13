@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from basic_units.world.extra import NAMES as EXTRA
 from basic_units.world.generator import Stream
 from basic_units.world.motifs import BLINK, IDLE, KICK, MOTIF_NAMES, ONE_OFF, PULSE
 
@@ -23,7 +24,7 @@ def errors(
     predicted: np.ndarray, stream: Stream, start: int = 0, stop: int | None = None
 ) -> dict[str, np.ndarray]:
     """Squared error per scored row in [start, stop): the mean over the retina, over the noise
-    channels, and for each lamp by itself."""
+    channels, and for each lamp and extra channel by itself."""
     stop = len(stream.obs) - 1 if stop is None else stop
     square = (predicted[start:stop] - stream.obs[start + 1 : stop + 1]) ** 2
     lamps, noise = square[:, stream.groups["lamps"]], square[:, stream.groups["noise"]]
@@ -31,6 +32,7 @@ def errors(
         "retina": square[:, stream.groups["retina"]].mean(1),
         **{f"lamp{i}": lamps[:, i] for i in range(lamps.shape[1])},
         "noise": noise.mean(1) if noise.shape[1] else np.full(len(square), np.nan),
+        **{k: square[:, stream.groups[k]].mean(1) for k in EXTRA if k in stream.groups},
     }
 
 
@@ -40,6 +42,7 @@ def group_means(e: dict[str, np.ndarray]) -> dict[str, float]:
         "retina": float(e["retina"].mean()),
         "lamps": float(np.mean([e[k].mean() for k in LAMPS])),
         "noise": float(e["noise"].mean()),
+        **{k: float(e[k].mean()) for k in EXTRA if k in e},
     }
 
 
@@ -100,6 +103,9 @@ def summary(predicted: np.ndarray, stream: Stream) -> dict[str, float]:
 
     mse, ratio     per channel group; ratio is to the oracle's error
     skill          per channel group; 1 = the oracle, 0 = persistence
+    excess         per channel group, and their mean: error above the oracle's, in units of the
+                   channels' variance. 0 = the oracle. Unlike skill, it holds up where persistence
+                   is already close to perfect
     motif, split   per motif: 1 = every predictable step right, 0 = as if the motif were ignored.
                    `split` looks only at the step where the variants part
     nth            the same score on the 1st, 2nd and 5th time a situation is seen
@@ -113,10 +119,15 @@ def summary(predicted: np.ndarray, stream: Stream) -> dict[str, float]:
         mine, best, naive = (
             group_means({k: v[first:] for k, v in x.items()}) for x in (e, oracle, persistence)
         )
+        excess = {}
         for group in mine:
             out[f"{prefix}mse/{group}"] = mine[group]
             out[f"{prefix}ratio/{group}"] = mine[group] / best[group] if best[group] else np.nan
-        for group in ("retina", "lamps"):
+            spread = np.mean(stream.obs[first + 1 :, stream.groups[group]].var(0))
+            excess[group] = (mine[group] - best[group]) / spread if spread else np.nan
+            out[f"{prefix}excess/{group}"] = excess[group]
+        out[f"{prefix}excess/mean"] = np.mean(list(excess.values()))
+        for group in (g for g in mine if g != "noise"):
             gap = naive[group] - best[group]
             out[f"{prefix}skill/{group}"] = (naive[group] - mine[group]) / gap if gap else np.nan
         for name in MOTIF_NAMES:
@@ -183,7 +194,9 @@ def memory_summary(lives: list[tuple[int, int | None]], stream: Stream) -> dict[
 class Persistence:
     """Predicts that nothing changes."""
 
-    def step(self, obs: np.ndarray) -> np.ndarray:
+    cost = 0
+
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
         return obs
 
 
@@ -207,12 +220,15 @@ class LinearAR:
         self._p = np.eye(n) / ridge  # inverse of (features' features + ridge)
         self._w = np.zeros((n, n_obs))
         self._x: np.ndarray | None = None
+        self.cost = 2 * n * n + 2 * n * n_obs  # multiply-adds per step, to learn and to predict
 
-    def step(self, obs: np.ndarray) -> np.ndarray:
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        """Learns to predict `target`, or else the observation itself."""
+        target = obs if target is None else target
         if self._x is not None:  # learn from the target that has just arrived
             px = self._p @ self._x
             gain = px / (1 + self._x @ px)
-            self._w += np.outer(gain, obs - self._x @ self._w)
+            self._w += np.outer(gain, target - self._x @ self._w)
             self._p -= np.outer(gain, px)
         self._past = np.roll(self._past, 1, axis=0)
         self._past[0] = obs

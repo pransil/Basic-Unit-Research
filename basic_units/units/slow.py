@@ -111,14 +111,25 @@ class SlowUnit(nn.Module):
         weights = 1.0 if self.precision is None else self.precision.weights()
         return (weights * self._error**2).mean()
 
-    def step(self, obs: np.ndarray) -> np.ndarray:
+    @property
+    def cost(self) -> int:
+        """Multiply-adds per step in the matrix products: one step forward, and the window replayed
+        forward and backward (counted as twice the forward pass) for every update."""
+        hidden, n_obs = self.cell.U.shape
+        cell, readout = hidden * (hidden + n_obs), hidden * n_obs
+        learning = 3 * (self._past.maxlen * cell + self.scored_per_update * readout)
+        return cell + readout + learning // self.scored_per_update
+
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        """Takes in `obs` and learns to predict `target`, or else the next observation itself."""
         o = torch.tensor(obs)
+        target = o if target is None else torch.tensor(target, dtype=o.dtype)
         if self._past:
             self._since_update += 1
             if self._since_update == self.scored_per_update:
-                self._learn(o)
+                self._learn(target)
             else:
-                self._targets.append(o)
+                self._targets.append(target)
         with torch.no_grad():
             seen = o if self._whiten is None else self._whiten(o)
             self.remember(self.x, seen)

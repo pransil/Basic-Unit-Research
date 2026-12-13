@@ -1,0 +1,13 @@
+# Best design so far (experiments/2026-12-13-mixture-vs-stack.md): one tool at a time, where it helps
+# most, with a learned gate, and a fast unit for what is left. For the world of phase 1 alone, set
+# world.extra.{steady,drift,echo,regime}=null.
+base: levels.yaml
+model: greedy_learned
+precision:
+  power: 0              # no precision weighting: it hurts once there are several tools
+levels:
+  use: [persistence, mean, linear, full]
+  fast: learned
+fast:
+  key_window: 6
+  temp: 0.3
