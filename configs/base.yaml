@@ -3,11 +3,10 @@
 #
 # Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
 # has decided them (docs/decisions/), so nothing can run on an undecided default. Values marked
-# PROVISIONAL were picked by experiment while the user was away, and await their decision:
-#   §9.4 credit counterfactual                (M5)
+# PROVISIONAL were picked by experiment while the user was away, and await their decision.
 
 seed: 0
-model: persistence      # persistence | linear_ar | oracle | M0 | M1 (SPEC §4.5)
+model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 (SPEC §4.5)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -29,7 +28,11 @@ slow:                   # SPEC §4.1: the slow, leaky unit
 fast:                   # SPEC §4.2: the fast unit, a bank of one-shot memories
   capacity: 256         # M_MAX
   temp: 10.0            # of the softmax, in squared-distance units of the key
-  gamma: 0.999          # fixed decay per step: half-life 693 steps
+  gamma: 0.9999         # M1, fixed decay per step: half-life 6931 steps
+  lam: 0.0001           # M2, credit decay: a memory with no credit has a half-life of 10000 steps
+  credit: exact         # M2, PROVISIONAL, §9.4: exact | first_order
+  beta: 0.9             # M2, averaging of credit over the reads a memory takes part in
+  min_share: 0.01       # M2, softmax share from which a memory took part in a read
   s_min: 0.05           # a memory weaker than this is deleted
   key: error            # PROVISIONAL, §9.3: hidden | obs | error (recent slow errors)
   key_window: 4         # for obs and error: how many recent steps the key holds

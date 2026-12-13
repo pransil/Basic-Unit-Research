@@ -98,6 +98,8 @@ def run(cfg: dict, name: str) -> Path:
         **ev.summary(predicted, stream),
         **{f"mean/{k}": float(np.mean([h[k] for h in history if k in h])) for k in history[-1]},
     }
+    if hasattr(model, "fast"):
+        scores |= ev.memory_summary(model.fast.lives(), stream)
     (out / "summary.json").write_text(json.dumps(scores, indent=2) + "\n")
     np.savez_compressed(out / "errors.npz", **ev.errors(predicted, stream))
     return out
