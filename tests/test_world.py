@@ -276,6 +276,16 @@ def test_oracle_matches_the_average_of_what_actually_followed(streams):
         assert oracle[here][:, c - d].min() > 0.04  # it does allow for the kick
 
 
+def test_layer0_prediction_knows_the_ball_but_no_motif(streams):
+    s = streams[0]
+    assert (s.layer0[:, 16:18] == 0).all()  # never expects a blink or a pulse
+    assert np.array_equal(s.layer0[:, CONTEXT_LAMP], s.obs[:, CONTEXT_LAMP])
+    target, predicted = s.obs[1:, :16], s.layer0[:-1, :16]
+    kicked = s.motif[1:] == KICK
+    assert np.array_equal(predicted[~kicked], target[~kicked])
+    assert (predicted[kicked].argmax(1) != target[kicked].argmax(1)).all()
+
+
 # ---------------------------------------------------------------- settings that cannot work
 
 
