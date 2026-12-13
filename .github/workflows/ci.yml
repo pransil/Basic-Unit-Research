@@ -1,0 +1,30 @@
+# Fast tier only: lint + every test not marked slow, on Linux with CPU-only torch.
+# The slow tier runs locally (./test all).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Keyed per commit, so a late event for an old commit can never cancel the run for the current one.
+concurrency:
+  group: ci-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fast-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3   # no floating major tag is published; pin the release
+        with:
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: ./test
+        run: ./test

@@ -1,0 +1,22 @@
+# Defaults from SPEC.md. Every experiment config starts with `base: base.yaml` and overrides only
+# what it changes; a key that is not here is rejected, so new settings are added here first.
+#
+# Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
+# has decided them (docs/decisions/), so nothing can run on an undecided default:
+#   §9.1 motif set, rates, variant rules      (M1; starting mean gaps 40, 150, 600 + 1 one-off)
+#   §9.2 truncated BPTT window K, update rate (M3)
+#   §9.3 memory key                           (M4)
+#   §9.4 credit counterfactual                (M5)
+#   §9.5 write threshold                      (M4)
+#   §9.6 device                               (M3, after a benchmark)
+
+seed: 0
+
+world:                  # SPEC §3
+  steps: 50000          # one stream per seed (§3.3)
+  n_cells: 16           # track length, and one retina channel per cell
+  speed: 1              # cells per step
+  retina_sigma: 0.7     # width of the ball's bump on the retina, in cells
+  n_lamps: 3            # motif and cue channels
+  n_noise: 8            # channels with no rule
+  noise_std: 1.0

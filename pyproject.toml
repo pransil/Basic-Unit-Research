@@ -1,0 +1,52 @@
+[project]
+name = "basic-units"
+version = "0.1.0"
+description = "Basic neural units for predicting the next state of a small rule-driven world"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "pyyaml>=6.0.4",
+    "torch>=2.15.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["basic_units"]
+
+# Linux (CI) gets the CPU-only torch wheel; the default PyPI wheel on Linux pulls ~2 GB of CUDA.
+# macOS uses PyPI torch.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --durations lists any test over 1s, so the fast tier stays fast because it can be seen.
+addopts = "-ra --strict-markers --durations=5 --durations-min=1.0"
+markers = [
+    "slow: real learning runs, or anything over ~1s. Run with ./test all",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["basic_units"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
