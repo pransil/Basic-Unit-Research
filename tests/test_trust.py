@@ -293,6 +293,14 @@ def test_doubt_comes_from_the_trust_that_was_earned_and_not_from_the_learned_gat
     assert out[0] == 1 and levels.doubt()[0] == pytest.approx(1, abs=0.01)
 
 
+def test_doubt_counts_every_round():
+    sides = [Copies(np.ones(50)), Copies(-np.ones(50))]
+    layered = Rest(trusting([Nothing()]), trusting(sides))
+    for _ in range(20):
+        layered.step(np.zeros(1))
+    assert layered.doubt()[0] == pytest.approx(1, abs=0.01)
+
+
 def kinds(error, doubt):
     k = Kinds(1)
     for e, d in zip(error, doubt, strict=True):

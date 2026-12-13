@@ -172,6 +172,7 @@ class TrustControl:
         self.on = np.ones(n_tools, dtype=bool)
         self.trust = np.full(shape, 1 / n_tools)  # in hindsight: after the last error was seen
         self.surprise = np.zeros(n_obs)  # from 0 to 1: how unusual the last error was
+        self._pairs: np.ndarray | None = None
         self.ahead = self.trust.copy()  # for the next step, before its error is seen
         self._square = np.zeros((len(tails), *shape))  # tail, tool, channel
         self._fit, self._count = np.zeros_like(self._square), np.zeros(shape)
@@ -222,7 +223,7 @@ class TrustControl:
         every = -(tails + 1) / 2 * np.log1p(square / (tails * sizes)) - np.log(sizes) / 2
         every += self._norm
         fits = self._best(every)
-        ahead = self._joint()
+        ahead = self._joint() if self._pairs is None else self._pairs
         expected, came = (ahead.sum(0) * self._best(sizes)).sum(0), (ahead.sum(0) * square).sum(0)
         self.surprise = came / (came + 10 * expected)
         joint = ahead * np.exp(fits - fits.max(0))[None]
@@ -242,7 +243,8 @@ class TrustControl:
     def value(self, features: np.ndarray | None) -> np.ndarray:
         self.trust = self.trust * self.on[:, None]
         self.trust /= self.trust.sum(0)
-        self.ahead = self._joint().sum(0)
+        self._pairs = self._joint()  # kept: the next error is weighed against it
+        self.ahead = self._pairs.sum(0)
         if self.gate is None:
             return self.ahead
         self.gate.on = self.on

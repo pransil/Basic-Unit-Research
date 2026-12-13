@@ -6,11 +6,14 @@
 shift   the error by steps since the balance changed
 plain   only the scores for the whole stream, also for worlds without the shifting channels
 loss    the error on the ball after the linear model is taken away, in every round, at step 40,000
+signals which flashes the first round trusts at the end, per shifting channel: the right one (found,
+        with its lag) and others (wrong). On shift_free every one is wrong
 doubt   splits every error into chance (what the oracle gets wrong too) and mistake (how far the
         prediction is from the oracle's), and asks whether the model can tell them apart
 
-Each design is a name and the config overrides that make it, on top of configs/shift.yaml. Results
-and conclusions: experiments/2026-12-13-combined.md.
+Each design is a name and the config overrides that make it, on top of configs/shift.yaml, or of
+another file if the first one is config=<file>. In an override, ~ stands for a space. Results and
+conclusions: experiments/2026-12-13-combined.md.
 """
 
 from __future__ import annotations
@@ -79,9 +82,17 @@ def told(stream: Stream, order: int) -> np.ndarray:
     return out
 
 
+def config(overrides: str) -> dict:
+    changes = [o.replace("~", " ") for o in overrides.split()]
+    path = CONFIG
+    if changes and changes[0].startswith("config="):
+        path = changes.pop(0).removeprefix("config=")
+    return load_config(path, changes)
+
+
 def start(overrides: str, seed: int) -> tuple:
     torch.set_num_threads(1)
-    cfg = load_config(CONFIG, [o.replace("~", " ") for o in overrides.split()])  # ~ = a space
+    cfg = config(overrides)
     stream = generate(cfg["world"], seed)
     seed_everything(seed)
     return models.build(cfg["model"], cfg, stream.obs.shape[1]), stream
@@ -90,7 +101,7 @@ def start(overrides: str, seed: int) -> tuple:
 def shift_of(job: tuple[str, str, int]) -> dict:
     name, overrides, seed = job
     torch.set_num_threads(1)
-    cfg = load_config(CONFIG, [o.replace("~", " ") for o in overrides.split()])  # ~ = a space
+    cfg = config(overrides)
     stream = generate(cfg["world"], seed)
     seed_everything(seed)
     if name == "ideal":
@@ -115,6 +126,25 @@ def plain_of(job: tuple[str, str, int]) -> dict:
     predicted = online(model, stream.obs)
     ms = 1000 * (time.perf_counter() - began) / len(stream.obs)
     return {"design": name, "seed": seed, "ms per step": ms} | scores_of(predicted, stream)
+
+
+def signals_of(job: tuple[str, str, int]) -> dict:
+    name, overrides, seed = job
+    model, stream = start(overrides, seed)
+    online(model, stream.obs)
+    layer = getattr(model, "slow", model)  # inside the fast unit
+    layer = getattr(layer, "first", layer)  # the first round
+    heralds, out = layer.control.heralds, {"design": name, "seed": seed}
+    for kind in SHIFTING:
+        channel = stream.groups[kind].start
+        right = stream.groups.get(kind.replace("shift", "signal"), slice(-1, -1)).start
+        pairs = [(heralds.trusted(tool, channel), tool) for tool in range(len(layer.names))]
+        pairs = [(herald, tool) for herald, tool in pairs if herald is not None]
+        lags = [heralds.lag(herald, tool, channel) for herald, tool in pairs if herald == right]
+        out[f"{kind}: found"] = float(bool(lags))
+        out[f"{kind}: lag"] = float(np.mean(lags)) if lags else float("nan")
+        out[f"{kind}: wrong"] = float(len(pairs) - len(lags))
+    return out
 
 
 def loss_of(job: tuple[str, str, int]) -> dict:
@@ -203,7 +233,13 @@ def show(rows: list[dict], key: str) -> None:
             print(f"{k:34}", " ".join(f"{m:13.3f}" for m in means))
 
 
-WORK = {"shift": shift_of, "plain": plain_of, "loss": loss_of, "doubt": doubt_of}
+WORK = {
+    "shift": shift_of,
+    "plain": plain_of,
+    "loss": loss_of,
+    "signals": signals_of,
+    "doubt": doubt_of,
+}
 
 
 def main(what: str, first: int, seeds: int, designs: list[str]) -> None:

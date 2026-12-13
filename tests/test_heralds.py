@@ -113,6 +113,24 @@ def test_a_change_that_comes_by_chance_after_a_flash_does_not_spoil_the_lag():
         assert c.heralds._law((1, tool, 0))[1] < 0.15
 
 
+def test_it_learns_how_often_a_flash_means_nothing_and_stops_waiting():
+    """Every phase also has a flash that nothing follows, right after it began."""
+    obs, errors, starts = world(lag=10, hold=80)
+    for s in starts[:-1]:
+        obs[s + 2, 1] = 1
+    c = control(3)
+    live(c, obs, errors)
+    tool = int(c.trust[:, 0].argmax())
+    assert c.heralds.trusted(tool, 0) == 1
+    assert 0.3 < c.heralds._law((1, tool, 0))[2] < 0.7
+    obs[:] = 0  # one more flash, and the phase just goes on
+    obs[0, 1] = 1
+    quiet = np.random.default_rng(1).normal(size=(60, 2, 3)) * 0.1
+    quiet[:, 1 - tool, 0] *= 10
+    _, leaves = live(c, obs[:60], quiet)
+    assert leaves[5:14, tool].max() > 0.05 and leaves[40:, tool].max() < 0.02
+
+
 def test_without_a_signal_it_behaves_as_if_there_were_no_heralds():
     obs, errors, _ = world()
     obs[:, 1:] = 0
