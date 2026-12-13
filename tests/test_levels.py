@@ -301,3 +301,22 @@ def test_unknown_level_or_structure_is_refused():
         models.build("mix", config("mix", "levels.use=[persistence,nope]"), 27)
     with pytest.raises(ValueError, match="structure"):
         Levels([Fixed([1.0])], 1, "pile", record(1, 1, "mixture"))
+
+
+@pytest.mark.parametrize("model", ["mix_learned", "stack_learned"])
+@pytest.mark.parametrize("gate", ["reliability", "learned"])
+def test_a_fast_unit_can_correct_the_levels_without_changing_them(model, gate):
+    from basic_units.world.generator import generate
+
+    cfg = config(model)
+    obs = generate(cfg["world"], 0).obs
+    seed_everything(0)
+    alone = online(models.build(model, cfg, obs.shape[1]), obs)
+    seed_everything(0)
+    both = models.build(model, config(model, f"levels.fast={gate}"), obs.shape[1])
+    inner = []
+    for o in obs:
+        both.step(o)
+        inner.append(both.slow_prediction)
+    assert np.allclose(inner, alone)
+    assert both.writes > 0 and "weight/full" in both.stats()

@@ -233,7 +233,8 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
     if name.removesuffix("_learned") in ("mix", "stack"):
-        return _build_levels(name, cfg, n_obs)
+        levels, gate = _build_levels(name, cfg, n_obs), cfg["levels"]["fast"]
+        return levels if gate is None else FastSlow(levels, cfg, n_obs, "credit", gate)
     kinds = {"M0": None, "M1": ("fixed", "reliability"), "M2": ("credit", "reliability")}
     kinds["M3"] = ("credit", "learned")
     if name not in kinds:

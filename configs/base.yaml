@@ -63,6 +63,7 @@ levels:                 # for mix and stack: an experiment, not in the SPEC (lev
   taus: [1, 10, 100, 1000]  # time scales of the track record, in steps
   temp: 0.5             # of the weights: lower = the best level takes all
   lam: 0.0              # price of compute, in log error for the costliest level
+  fast: null            # null | reliability | learned: gate of a fast unit on top of the levels
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
 
