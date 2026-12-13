@@ -88,7 +88,8 @@ class FastSlow:
         that of slow + the whole fast read."""
         if self.fast.decay == "credit" and len(self.fast):
             self.fast.assign_credit(self._gains(error))
-        self.gate.update(error, fast_error, self._scale())
+        if self.fast.share.any():  # a silent bank says nothing about how good its answers are
+            self.gate.update(error, fast_error, self._scale())
         self.fast.fade()
         surprise = self._surprise(error)
         if surprise > self.theta and self._query is not None:

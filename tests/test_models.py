@@ -286,9 +286,23 @@ def test_nothing_is_written_or_read_when_the_context_held_no_surprise():
     for _ in range(3):
         out = m.step(quiet)
     assert np.allclose(out, 0) and m.fast.share.sum() == 0  # silent, though it has memories
-    assert m.step(a)[1] > 1  # and it speaks up when the surprise returns
+    m.step(a)
+    assert m._read[1] > 1  # and it speaks up when the surprise returns
 
 
 def test_a_cut_needs_the_error_key():
     with pytest.raises(ValueError, match="key_cut"):
         combined(key="obs", key_cut=1.0)
+
+
+def test_the_gate_judges_the_fast_unit_only_when_it_spoke():
+    m, judged = sparse(), []
+    m.gate.update = lambda slow, fast, scale: judged.append((slow.copy(), fast.copy()))
+    a, quiet, b = np.float32([9, 0, 0]), np.float32([1, 1, 0]), np.float32([0, 9, 0])
+    for o in (quiet, a, b, quiet, quiet, quiet):  # learns a -> b; nothing to recall until the end
+        m.step(o)
+    before = len(judged)
+    m.step(a)  # the bank was silent about this step
+    assert len(judged) == before
+    m.step(b)  # and spoke about this one
+    assert len(judged) == before + 1 and abs(judged[-1][1][1]) < abs(judged[-1][0][1])
