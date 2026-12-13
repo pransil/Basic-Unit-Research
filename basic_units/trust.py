@@ -17,7 +17,7 @@ from math import lgamma, log
 import numpy as np
 
 from basic_units.heralds import Heralds
-from basic_units.levels import FLOOR, LearnedControl
+from basic_units.levels import FLOOR, LearnedControl, Levels
 
 
 class OwnHistory:
@@ -47,6 +47,51 @@ class OwnHistory:
         x[:, 1:-1] = x[:, :-2].copy()
         x[:, 0], self._started = obs, True
         return (x * self._w).sum(1)
+
+
+class Nothing:
+    """Predicts 0. Among tools for what is left, it stands for leaving it at that."""
+
+    cost = 0
+
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        return np.zeros(len(obs))
+
+
+class Rest:
+    """One more round: the second layer predicts what the first got wrong, and is added to it. With
+    `Nothing` among its tools, it only speaks where that has helped. The first layer does not know
+    about the second, so it learns the whole job. `first` may have two layers itself."""
+
+    def __init__(self, first: Levels | Rest, second: Levels):
+        self.first, self.second, self._last = first, second, None
+
+    def step(self, obs: np.ndarray) -> np.ndarray:
+        left = None if self._last is None else obs - self._last
+        self._last = self.first.step(obs)
+        return self._last + self.second.step(obs, left)
+
+    @property
+    def x(self):
+        return self.first.x
+
+    @property
+    def weights(self) -> np.ndarray:
+        return self.first.weights
+
+    @property
+    def control(self):
+        return self.first.control
+
+    def doubt(self) -> np.ndarray:
+        return self.first.doubt() + self.second.doubt()
+
+    def switch_off(self, level: int) -> None:
+        self.first.switch_off(level)
+
+    def stats(self) -> dict[str, float]:
+        rest = self.second.stats()
+        return self.first.stats() | {k.replace("weight/", "rest/"): v for k, v in rest.items()}
 
 
 class TrustControl:

@@ -64,6 +64,8 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
   temp: 0.5             # of the weights: lower = the best level takes all
   lam: 0.0              # price of compute, in log error for the costliest level
   fast: null            # null | reliability | learned: gate of a fast unit on top of the levels
+  rest: null            # combined: levels that learn what the first round got wrong
+  rounds: 1             # combined: how many more rounds, each on what is left by then
   check: 500            # greedy: steps between changes to the levels in use
   margin: 0.05          # greedy: smallest fall in log error worth a change
   memory: 1000          # greedy: averaging time of the errors it compares, in steps

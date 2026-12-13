@@ -247,22 +247,24 @@ class Levels:
             return (earlier * gated[None]).sum(1)
         return np.cumsum(gated, axis=0) - gated
 
-    def step(self, obs: np.ndarray) -> np.ndarray:
-        targets = [None] * len(self.levels)
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        """Takes in `obs` and learns to predict `target`, or else the observation itself."""
+        target, targets = obs if target is None else target, [None] * len(self.levels)
         if self._started:
-            without = obs - self.below()
+            without = target - self.below()
             self._errors = without - self.parts
-            final = obs - (self.weights * self.parts).sum(0)
+            final = target - (self.weights * self.parts).sum(0)
             self._usual.update(final**2)
-            self.control.observe(self.parts, obs, without, self._errors, self._usual.value() + 1e-4)
+            usual = self._usual.value() + 1e-4
+            self.control.observe(self.parts, target, without, self._errors, usual)
             targets = without
             for k, level in enumerate(self.levels):
                 if hasattr(level, "focus") and hasattr(self.control, "trust"):
                     level.focus = self.control.trust[k]
         self.parts = np.stack(
             [
-                level.step(obs, target) if on else np.zeros(len(obs))
-                for level, target, on in zip(self.levels, targets, self.control.on, strict=True)
+                level.step(obs, to_learn) if on else np.zeros(len(obs))
+                for level, to_learn, on in zip(self.levels, targets, self.control.on, strict=True)
             ]
         )
         self._started = True

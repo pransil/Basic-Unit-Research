@@ -10,7 +10,7 @@ import pytest
 from basic_units import models
 from basic_units.levels import Levels
 from basic_units.run import online
-from basic_units.trust import OwnHistory, TrustControl
+from basic_units.trust import Nothing, OwnHistory, Rest, TrustControl
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import seed_everything
 from basic_units.world.generator import generate
@@ -180,6 +180,56 @@ def test_levels_tell_a_tool_how_much_it_was_trusted():
     assert tool.focus == pytest.approx(c.trust[0]) and tool.focus[0] < 0.1
 
 
+# ---------------------------------------------------------------- working on what is left
+
+
+class Copies:
+    """Knows one of two parts of the signal, and adds nothing to the other."""
+
+    cost = 1.0
+
+    def __init__(self, part):
+        self._part, self.targets = iter(part), []
+
+    def step(self, obs, target=None):
+        self.targets.append(target)
+        return np.array([next(self._part)])
+
+
+def two_parts(n=600):
+    rng = np.random.default_rng(0)
+    big, small = rng.normal(size=n + 1) * 2, rng.normal(size=n + 1)
+    return big, small, (big + small)[:-1, None]
+
+
+def trusting(tools, n_obs=1):
+    return Levels(tools, n_obs, "mixture", control(len(tools), n_obs))
+
+
+def test_the_rest_is_taken_on_by_the_next_layer():
+    """The signal is the sum of two parts, and each tool knows one. No choice of one tool will do."""
+    big, small, obs = two_parts()
+    alone = trusting([Copies(big[1:]), Copies(small[1:])])
+    layered = Rest(trusting([Copies(big[1:])]), trusting([Nothing(), Copies(small[1:])]))
+    left = [np.mean((online(m, obs)[300:-1] - obs[301:]) ** 2) for m in (alone, layered)]
+    assert left[0] > 0.5 and left[1] < 0.01
+
+
+def test_the_next_layer_learns_what_the_first_got_wrong():
+    big, small, obs = two_parts(5)
+    tool = Copies(small[1:])
+    online(Rest(trusting([Copies(big[1:])]), trusting([Nothing(), tool])), obs)
+    assert np.allclose(np.ravel(tool.targets[1:]), small[1:5])
+
+
+def test_the_next_layer_stays_silent_when_nothing_can_be_done_about_the_rest():
+    rng = np.random.default_rng(0)
+    obs = rng.normal(size=(3000, 1))
+    guess = Copies(rng.normal(size=3000))
+    layered = Rest(trusting([Nothing()]), trusting([Nothing(), guess]))
+    assert np.abs(online(layered, obs)[1000:]).mean() < 0.05
+
+
 # ---------------------------------------------------------------- the model
 
 
@@ -196,6 +246,16 @@ def test_the_combined_model_runs(model):
     built = models.build(model, cfg, stream.obs.shape[1])
     out = online(built, stream.obs)
     assert np.isfinite(out).all() and np.allclose(built.weights.sum(0), 1)
+
+
+@pytest.mark.parametrize("rest, rounds", [("[linear]", 1), ("[sequence,small]", 2)])
+def test_the_combined_model_runs_with_more_rounds(rest, rounds):
+    sizes = ["levels.small_hidden=4", f"levels.rounds={rounds}"]
+    cfg = small("combined_learned", f"levels.rest={rest}", *sizes)
+    stream = generate(cfg["world"], 0)
+    seed_everything(0)
+    built = models.build("combined_learned", cfg, stream.obs.shape[1])
+    assert np.isfinite(online(built, stream.obs)).all() and (built.doubt() >= 0).all()
 
 
 def test_a_learned_gate_starts_from_the_trust_that_was_earned():

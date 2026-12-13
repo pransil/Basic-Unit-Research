@@ -32,7 +32,7 @@ from basic_units.levels import (
     RecordControl,
     RunningAverage,
 )
-from basic_units.trust import OwnHistory, TrustControl
+from basic_units.trust import Nothing, OwnHistory, Rest, TrustControl
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
 from basic_units.units.fast import FastUnit
@@ -215,9 +215,10 @@ def _slow(cfg: dict, n_obs: int, **changes) -> SlowUnit:
     return SlowUnit(n_obs, **{**cfg["slow"], **changes}, precision=precision)
 
 
-def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
+def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
     c = cfg["levels"]
     make = {
+        "nothing": Nothing,
         "persistence": ev.Persistence,
         "mean": lambda: RunningAverage(n_obs, c["mean_rate"]),
         "sequence": lambda: OwnHistory(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
@@ -225,29 +226,54 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
         "small": lambda: _slow(cfg, n_obs, hidden=c["small_hidden"]),
         "full": lambda: _slow(cfg, n_obs),
     }
-    if unknown := set(c["use"]) - set(make):
+    if unknown := set(use) - set(make):
         raise ValueError(f"unknown level {sorted(unknown)} (known: {list(make)})")
     # the full unit is made first, so its random start does not depend on the other levels
-    made = {level: make[level]() for level in sorted(c["use"], key=lambda level: level != "full")}
-    levels = [made[level] for level in c["use"]]
-    kind, n = name.removesuffix("_learned"), len(levels)
-    structure = {"mix": "mixture", "combined": "mixture"}.get(kind, kind)
-    costs, control = [level.cost for level in levels], None
-    if name.endswith("_learned"):
-        state = cfg["slow"]["hidden"] if "full" in c["use"] else c["small_hidden"]
-        state = state if {"full", "small"} & set(c["use"]) else 0
-        control = LearnedControl(n, n_obs, state + n * n_obs, structure, c["hidden"], c["lr"])
+    made = {level: make[level]() for level in sorted(use, key=lambda level: level != "full")}
+    return [made[level] for level in use]
+
+
+def _trust(use: list[str], cfg: dict, n_obs: int, learned: bool, heralds: bool) -> TrustControl:
+    c = cfg["levels"]
+    settings, gate = dict(c["trust"]), None
+    signs = settings.pop("heralds")
+    if learned:
+        gate = _learned_control("mixture", use, cfg, n_obs)
+    finder = Heralds(len(use), n_obs, **signs) if signs and heralds else None
+    return TrustControl(len(use), n_obs, **settings, gate=gate, heralds=finder)
+
+
+def _learned_control(structure: str, use: list[str], cfg: dict, n_obs: int) -> LearnedControl:
+    c, n = cfg["levels"], len(use)
+    state = cfg["slow"]["hidden"] if "full" in use else c["small_hidden"]
+    state = state if {"full", "small"} & set(use) else 0
+    return LearnedControl(n, n_obs, state + n * n_obs, structure, c["hidden"], c["lr"])
+
+
+def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels | Rest:
+    c, learned, kind = cfg["levels"], name.endswith("_learned"), name.removesuffix("_learned")
+    use = c["use"]
+    levels = _make_levels(use, cfg, n_obs)
     if kind == "combined":
-        trust = dict(c["trust"])
-        signs = trust.pop("heralds")
-        heralds = Heralds(n, n_obs, **signs) if signs else None
-        control = TrustControl(n, n_obs, **trust, gate=control, heralds=heralds)
-    elif structure == "greedy":
+        control = _trust(use, cfg, n_obs, learned, heralds=True)
+        first = Levels(levels, n_obs, "mixture", control, names=use)
+        if not c["rest"]:
+            return first
+        more, whole = ["nothing", *c["rest"]], first
+        for _ in range(c["rounds"]):
+            control = _trust(more, cfg, n_obs, learned, heralds=False)
+            tools = _make_levels(more, cfg, n_obs)
+            whole = Rest(whole, Levels(tools, n_obs, "mixture", control, names=more))
+        return whole
+    structure, n = kind.replace("mix", "mixture"), len(levels)
+    costs = [level.cost for level in levels]
+    control = _learned_control(structure, use, cfg, n_obs) if learned else None
+    if structure == "greedy":
         settings = {k: c[k] for k in ("check", "margin", "memory", "lam", "importance")}
         control = GreedyControl(n, n_obs, costs, **settings, gate=control)
     elif control is None:
         control = RecordControl(n, n_obs, structure, c["taus"], c["temp"], c["lam"], costs)
-    return Levels(levels, n_obs, structure, control, names=c["use"])
+    return Levels(levels, n_obs, structure, control, names=use)
 
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
