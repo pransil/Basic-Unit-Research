@@ -207,10 +207,15 @@ Each milestone ends with tests that pass (`./test`) and a short summary in `docs
 1. Exact motif set, rates and variant rules (§3.1). Starting values above.
    **Decided:** `docs/decisions/2026-12-12-motif-set.md`.
 2. Online learning schedule: truncated BPTT window `K` and update every step vs every `K` steps.
+   **Decided:** `docs/decisions/2026-12-13-bptt-schedule.md`.
 3. Memory key: a window of raw observations, or the slow unit's hidden state.
+   **Decided:** `docs/decisions/2026-12-13-memory-key.md` (neither: recent errors).
 4. Credit counterfactual: exact (one extra read per memory) or first-order estimate.
+   **Decided:** `docs/decisions/2026-12-13-credit-counterfactual.md`.
 5. Write threshold: fixed `theta_write`, or relative to the running error.
+   **Decided:** `docs/decisions/2026-12-13-write-threshold.md`.
 6. Device: CPU or MPS for phase 1 (benchmark first).
+   **Decided:** `docs/decisions/2026-12-13-device-cpu.md`.
 
 ## 10. Repo layout
 
