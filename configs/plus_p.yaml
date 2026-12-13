@@ -1,7 +1,15 @@
-# +P: precision-weighted loss and whitened inputs. `power` 0.5 and `whiten` go beyond SPEC §4.4.
+# The best model so far. It goes beyond the SPEC in three ways, each measured in
+# experiments/2026-12-13-phase-1.md:
+#   slow.whiten      inputs scaled to equal spread
+#   precision.power  loss weight = square root of precision, gentler than the Gaussian NLL
+#   fast.key_cut     memories only for contexts that held a surprise
 base: base.yaml
 slow:
   whiten: true
 precision:
   learn: true
   power: 0.5
+fast:
+  key_cut: 3
+  temp: 3.0
+  theta_write: 1.5
