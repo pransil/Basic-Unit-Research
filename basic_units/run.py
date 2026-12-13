@@ -76,6 +76,7 @@ def run(cfg: dict, name: str) -> Path:
     stream = generate(cfg["world"], cfg["seed"])
     model = make_model(cfg, stream)
     references = {"oracle": stream.oracle, "persistence": stream.obs}
+    history: list[dict[str, float]] = []  # what the model says about itself, per window
     with MetricsLog(out / "metrics.jsonl") as log:
 
         def report(predicted: np.ndarray, start: int, stop: int) -> None:
@@ -83,7 +84,8 @@ def run(cfg: dict, name: str) -> Path:
             for who, p in {"mse": predicted, **references}.items():
                 for group, value in ev.group_means(ev.errors(p, stream, start, stop)).items():
                     row[f"{who}/{group}"] = value
-            log.write(stop, **row, **(model.stats() if hasattr(model, "stats") else {}))
+            history.append(model.stats() if hasattr(model, "stats") else {})
+            log.write(stop, **row, **history[-1])
 
         began = time.perf_counter()
         predicted = online(model, stream.obs, cfg["eval"]["window"], report)
@@ -94,6 +96,7 @@ def run(cfg: dict, name: str) -> Path:
         "seed": cfg["seed"],
         "ms_per_step": 1000 * seconds / len(stream.obs),
         **ev.summary(predicted, stream),
+        **{f"mean/{k}": float(np.mean([h[k] for h in history if k in h])) for k in history[-1]},
     }
     (out / "summary.json").write_text(json.dumps(scores, indent=2) + "\n")
     np.savez_compressed(out / "errors.npz", **ev.errors(predicted, stream))

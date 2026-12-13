@@ -61,6 +61,21 @@ def test_relative_threshold_is_surprise_in_units_of_the_usual_error():
     assert m.writes == before + 1
 
 
+def test_surprise_compares_an_error_with_the_usual_before_it():
+    m = combined(n_obs=2, threshold="relative", theta_write=1e9)
+    m.step(np.float32([0, 0]))
+    m.step(np.float32([2, 3]))  # the first errors: squared 4 and 9 become the usual
+    m.step(np.float32([4, 3]))  # squared 16 and 9 -> (16/4 + 9/9) / 2
+    assert m._logged["surprise"][-1] == pytest.approx(2.5, rel=1e-4)
+
+
+def test_gate_opens_when_the_fast_read_keeps_being_right():
+    m = combined(threshold="fixed", theta_write=0.1, key="obs", key_window=1, temp=0.01)
+    for _ in range(100):  # alternating input: the slow unit predicts 0, the memory knows better
+        m.step(np.float32([2, 0, 0])), m.step(np.float32([0, 2, 0]))
+    assert m.gate.value()[:2].min() > 0.95
+
+
 def test_prediction_is_slow_plus_gate_times_read():
     m = combined(threshold="fixed", theta_write=0.1, key="obs", key_window=1, gamma=1.0, temp=0.01)
     a, b = np.float32([3, 0, 0]), np.float32([0, 1, 0])
