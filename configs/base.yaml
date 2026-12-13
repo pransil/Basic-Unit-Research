@@ -24,6 +24,13 @@ slow:                   # SPEC §4.1: the slow, leaky unit
   clip: 1.0             # gradient norm
   window: 8             # PROVISIONAL, §9.2: backprop reaches back this many steps
   every: 1              # PROVISIONAL, §9.2: one update per this many steps
+  whiten: false         # divide each input channel by its running spread (not in the SPEC)
+
+precision:              # SPEC §4.4: +P, a learned log-variance per channel
+  learn: false
+  lr: 0.01              # Adam
+  prior: 0.001          # pull of every log-variance toward 0
+  power: 1.0            # loss weight = precision ^ power; 1 = Gaussian NLL, 0.5 = gentler
 
 fast:                   # SPEC §4.2: the fast unit, a bank of one-shot memories
   capacity: 256         # M_MAX

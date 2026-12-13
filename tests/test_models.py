@@ -196,3 +196,26 @@ def test_first_order_credit_is_the_slope_of_the_error_in_strength():
         m.fast.strength[i] = s
         expected.append(-s * (up - down) / (2 * eps))
     assert len(expected) > 3 and np.allclose(gains, expected, rtol=1e-4, atol=1e-8)
+
+
+def test_with_precision_the_fast_unit_measures_surprise_by_it():
+    m = combined(threshold="relative")
+    m.step(np.float32([0, 0, 0]))
+    m.slow.variance = np.array([4.0, 1.0, 0.25])
+    assert np.allclose(m._scale(), [4, 1, 0.25], atol=1e-5)
+    assert m._surprise(np.ones(3)) == pytest.approx((1 / 4 + 1 + 4) / 3, rel=1e-4)
+
+
+def test_replay_with_precision_is_exact_and_has_its_own_cache(tmp_path):
+    cfg = load_config(BASE, ["slow.hidden=8", "slow.whiten=true", "precision.learn=true"])
+    obs = np.random.default_rng(0).normal(size=(120, 4)).astype(np.float32)
+    out = []
+    for cached in (False, True, True):
+        seed_everything(0)
+        cfg["cache_slow"] = cached
+        out.append(online(models.build("M2", cfg, 4, obs), obs))
+    assert np.array_equal(out[0], out[1]) and np.array_equal(out[1], out[2])
+    cfg["precision"]["power"] = 0.25
+    seed_everything(0)
+    models.build("M2", cfg, 4, obs)
+    assert len(list((tmp_path / "cache").glob("slow-*.npz"))) == 2

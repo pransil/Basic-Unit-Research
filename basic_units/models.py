@@ -2,6 +2,8 @@
 
 M0   slow unit alone
 M1   slow unit + fast unit with a fixed decay, weighed by the reliability gate
+M2   the same, but memories decay by credit: they last while they keep helping
++P   any of them with `precision.learn`: errors are weighed by a learned precision per channel
 """
 
 from __future__ import annotations
@@ -15,9 +17,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
 from basic_units.units.fast import FastUnit
 from basic_units.units.gate import ReliabilityGate, RunningMean
+from basic_units.units.precision import Precision
 from basic_units.units.slow import SlowUnit
 from basic_units.utils.runs import runs_root
 
@@ -89,7 +93,11 @@ class FastSlow:
         return without - ((error - g * self._read) ** 2 / scale).sum()
 
     def _scale(self) -> np.ndarray:
-        """The usual squared error per channel; 1 for channels with no record yet."""
+        """The usual squared error per channel: the slow unit's own estimate if it learns precision,
+        else a running mean, with 1 for channels that have no record yet."""
+        learned = getattr(self.slow, "variance", None)
+        if learned is not None:
+            return learned + 1e-6
         usual = self._usual.value()
         return np.where(usual > 0, usual, 1.0) + 1e-6
 
@@ -118,12 +126,15 @@ class SlowReplay:
     """A slow unit's recorded predictions and states. It never depends on the fast unit, so sweeps
     over the fast unit can reuse one recording per seed instead of training it every time."""
 
-    def __init__(self, predictions: np.ndarray, states: np.ndarray):
+    def __init__(self, predictions: np.ndarray, states: np.ndarray, variances: np.ndarray | None):
         self._rows = iter(zip(predictions, states, strict=True))
-        self.x = states[0]
+        self._variances = None if variances is None else iter(variances)
+        self.x, self.variance = states[0], None
 
     def step(self, obs: np.ndarray) -> np.ndarray:
         prediction, self.x = next(self._rows)
+        if self._variances is not None:
+            self.variance = next(self._variances)
         return prediction
 
 
@@ -133,18 +144,24 @@ def _recorded(slow: SlowUnit, cfg: dict, obs: np.ndarray) -> SlowReplay:
     digest = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode())
     digest.update(obs.tobytes())
     digest.update(b"".join(p.detach().numpy().tobytes() for p in slow.parameters()))
-    digest.update(Path(slow_module.__file__).read_bytes() + torch.__version__.encode())
+    for module in (slow_module, precision_module):
+        digest.update(Path(module.__file__).read_bytes())
+    digest.update(torch.__version__.encode())
     path = runs_root().parent / "cache" / f"slow-{digest.hexdigest()[:16]}.npz"
     if not path.exists():
-        rows = [(slow.step(o), slow.x.numpy().copy()) for o in obs]
+        rows = [(slow.step(o), slow.x.numpy().copy(), slow.variance) for o in obs]
+        arrays = {
+            "predictions": np.stack([r[0] for r in rows]),
+            "states": np.stack([r[1] for r in rows]),
+        }
+        if slow.variance is not None:
+            arrays["variances"] = np.stack([r[2] for r in rows])
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(f".{os.getpid()}.part.npz")
-        np.savez(
-            part, predictions=np.stack([p for p, _ in rows]), states=np.stack([x for _, x in rows])
-        )
+        np.savez(part, **arrays)
         part.rename(path)  # another process may have finished first; the contents are the same
     with np.load(path) as f:
-        return SlowReplay(f["predictions"], f["states"])
+        return SlowReplay(f["predictions"], f["states"], f.get("variances"))
 
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
@@ -152,7 +169,9 @@ def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     decay = {"M0": None, "M1": "fixed", "M2": "credit"}
     if name not in decay:
         raise ValueError(f"unknown model {name!r}")
-    slow = SlowUnit(n_obs, **cfg["slow"])
+    p = cfg["precision"]
+    precision = Precision(n_obs, p["lr"], p["prior"], p["power"]) if p["learn"] else None
+    slow = SlowUnit(n_obs, **cfg["slow"], precision=precision)
     if cfg["cache_slow"] and obs is not None:
-        slow = _recorded(slow, cfg["slow"], obs)
+        slow = _recorded(slow, {k: cfg[k] for k in ("slow", "precision")}, obs)
     return slow if name == "M0" else FastSlow(slow, cfg, n_obs, decay[name])
