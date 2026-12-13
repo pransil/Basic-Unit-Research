@@ -3,6 +3,7 @@
 M0   slow unit alone
 M1   slow unit + fast unit with a fixed decay, weighed by the reliability gate
 M2   the same, but memories decay by credit: they last while they keep helping
+M3   the same as M2, but the gate is learned
 +P   any of them with `precision.learn`: errors are weighed by a learned precision per channel
 """
 
@@ -20,7 +21,7 @@ import torch
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
 from basic_units.units.fast import FastUnit
-from basic_units.units.gate import ReliabilityGate, RunningMean
+from basic_units.units.gate import LearnedGate, ReliabilityGate, RunningMean
 from basic_units.units.precision import Precision
 from basic_units.units.slow import SlowUnit
 from basic_units.utils.runs import runs_root
@@ -33,7 +34,7 @@ class FastSlow:
     learns from its own error only, so adding the fast unit never changes it.
     """
 
-    def __init__(self, slow, cfg: dict, n_obs: int, decay: str):
+    def __init__(self, slow, cfg: dict, n_obs: int, decay: str, gate: str = "reliability"):
         f = cfg["fast"]
         self.slow, self.kind, self.relative = slow, f["key"], f["threshold"] == "relative"
         if self.kind not in ("hidden", "obs", "error") or f["threshold"] not in (
@@ -46,31 +47,44 @@ class FastSlow:
         self.theta, self.credit = f["theta_write"], f["credit"]
         self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
         n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
-        bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share")
+        bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share", "silence")
         self.fast = FastUnit(n_key, n_obs, decay=decay, **{k: f[k] for k in bank})
-        self.gate = ReliabilityGate(n_obs, cfg["gate"]["rate"], cfg["gate"]["per_channel"])
+        g = cfg["gate"]
+        if gate == "learned":
+            n_features = len(slow.x) + 2 * n_obs
+            self.gate = LearnedGate(n_features, n_obs, g["hidden"], g["lr"], g["per_channel"])
+        else:
+            self.gate = ReliabilityGate(n_obs, g["rate"], g["per_channel"])
         self._usual = RunningMean(n_obs, f["usual_rate"])  # squared error of the slow unit
         self.writes = 0
         self._query: np.ndarray | None = None
         self._logged: dict[str, list[float]] = {"gate": [], "surprise": []}
 
     def step(self, obs: np.ndarray) -> np.ndarray:
-        error = np.zeros(len(obs))
+        error = fast_error = np.zeros(len(obs))
         if self._query is not None:
             error = obs - self.slow_prediction
-            self._learn(error)
+            fast_error = error - self._read
+            self._learn(error, fast_error)
         self.slow_prediction = self.slow.step(obs)
         self._query = self._key(obs, error)
         self._read = self.fast.read(self._query)
-        g = self.gate.value()
-        self._logged["gate"].append(g.mean())
-        return self.slow_prediction + g * self._read
+        self._g = self.gate.value(self._features(error, fast_error))
+        self._logged["gate"].append(self._g.mean())
+        return self.slow_prediction + self._g * self._read
 
-    def _learn(self, error: np.ndarray) -> None:
-        """The target of the last prediction has arrived; `error` is the slow unit's."""
+    def _features(self, error: np.ndarray, fast_error: np.ndarray) -> np.ndarray:
+        """What a learned gate sees: the slow unit's state and the last errors of slow alone and of
+        slow + fast, in units of the usual error and cut off at 5 (SPEC §4.3)."""
+        recent = np.concatenate([error, fast_error]) / np.sqrt(np.tile(self._scale(), 2))
+        return np.concatenate([np.tanh(np.asarray(self.slow.x)), np.clip(recent, -5, 5)])
+
+    def _learn(self, error: np.ndarray, fast_error: np.ndarray) -> None:
+        """The target of the last prediction has arrived. `error` is the slow unit's, `fast_error`
+        that of slow + the whole fast read."""
         if self.fast.decay == "credit" and len(self.fast):
             self.fast.assign_credit(self._gains(error))
-        self.gate.update(error, error - self._read)
+        self.gate.update(error, fast_error, self._scale())
         self.fast.fade()
         surprise = self._surprise(error)
         if surprise > self.theta:
@@ -86,7 +100,7 @@ class FastSlow:
 
         "first_order" replaces the second prediction by the slope of the error in each memory's
         strength, times that strength (SPEC §9.4)."""
-        g, scale = self.gate.value(), self._scale()
+        g, scale = self._g, self._scale()
         if self.credit == "first_order":
             return 2 * self.fast.contributions() @ (g * (error - g * self._read) / scale)
         without = ((error - g * self.fast.leave_one_out()) ** 2 / scale).sum(1)
@@ -166,12 +180,13 @@ def _recorded(slow: SlowUnit, cfg: dict, obs: np.ndarray) -> SlowReplay:
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
-    decay = {"M0": None, "M1": "fixed", "M2": "credit"}
-    if name not in decay:
+    kinds = {"M0": None, "M1": ("fixed", "reliability"), "M2": ("credit", "reliability")}
+    kinds["M3"] = ("credit", "learned")
+    if name not in kinds:
         raise ValueError(f"unknown model {name!r}")
     p = cfg["precision"]
     precision = Precision(n_obs, p["lr"], p["prior"], p["power"]) if p["learn"] else None
     slow = SlowUnit(n_obs, **cfg["slow"], precision=precision)
     if cfg["cache_slow"] and obs is not None:
         slow = _recorded(slow, {k: cfg[k] for k in ("slow", "precision")}, obs)
-    return slow if name == "M0" else FastSlow(slow, cfg, n_obs, decay[name])
+    return slow if name == "M0" else FastSlow(slow, cfg, n_obs, *kinds[name])

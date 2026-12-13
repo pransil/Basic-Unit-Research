@@ -1,0 +1,7 @@
+# +P: precision-weighted loss and whitened inputs. `power` 0.5 and `whiten` go beyond SPEC §4.4.
+base: base.yaml
+slow:
+  whiten: true
+precision:
+  learn: true
+  power: 0.5

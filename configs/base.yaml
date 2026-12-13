@@ -6,7 +6,7 @@
 # PROVISIONAL were picked by experiment while the user was away, and await their decision.
 
 seed: 0
-model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 (SPEC §4.5)
+model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 | M3 (SPEC §4.5)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -41,14 +41,18 @@ fast:                   # SPEC §4.2: the fast unit, a bank of one-shot memories
   beta: 0.9             # M2, averaging of credit over the reads a memory takes part in
   min_share: 0.01       # M2, softmax share from which a memory took part in a read
   s_min: 0.05           # a memory weaker than this is deleted
+  silence: null         # squared distance from which a read fades to zero (not in the SPEC);
+                        # null = the SPEC's softmax, which always answers in full
   key: error            # PROVISIONAL, §9.3: hidden | obs | error (recent slow errors)
   key_window: 4         # for obs and error: how many recent steps the key holds
   threshold: relative   # PROVISIONAL, §9.5: fixed | relative (to each channel's usual error)
   theta_write: 1.25     # write when the mean squared slow error is above this
   usual_rate: 0.002     # averaging rate of "usual"
 
-gate:                   # SPEC §4.3: the reliability gate
-  rate: 0.01            # averaging rate of the running errors
+gate:                   # SPEC §4.3
+  rate: 0.01            # M1, M2: averaging rate of the reliability gate's running errors
+  hidden: 32            # M3, learned gate: size of its MLP
+  lr: 0.001             # M3, learned gate: Adam
   per_channel: true     # one weight per output channel instead of one overall
 
 cache_slow: false       # reuse recorded slow-unit runs; the numbers are the same, only faster
