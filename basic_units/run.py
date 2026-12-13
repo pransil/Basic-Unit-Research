@@ -1,39 +1,67 @@
-"""The one entry point.
+"""The one entry point: one model, one seed, one pass over the stream.
 
     uv run python -m basic_units.run --config configs/x.yaml [--set key=value ...]
 
-Writes a run dir with config.yaml (fully resolved, so `--config <run dir>/config.yaml` repeats the
-run), meta.json (git SHA, seed, versions) and metrics.jsonl. So far (M1) a run generates the world's
-stream and logs one row describing it. The online loop and its metrics come in M2.
+Writes a run dir with
+  config.yaml    fully resolved, so `--config <run dir>/config.yaml` repeats the run
+  meta.json      git SHA, seed, versions
+  metrics.jsonl  one row per `eval.window` steps: the error made BEFORE each target was seen
+  summary.json   scores for the whole stream (see eval.summary), and the time per step
+  errors.npz     squared error of every row, for plots
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import yaml
 
+from basic_units import eval as ev
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import run_metadata, seed_everything
 from basic_units.utils.runs import MetricsLog, new_run_dir
 from basic_units.world.generator import Stream, generate
-from basic_units.world.motifs import MOTIF_NAMES
 
 
-def describe(stream: Stream) -> dict[str, float]:
-    """How often each motif started, and next-step MSE of the oracle and of persistence."""
-    out = {
-        f"onsets/{name}": int(((stream.motif == i) & (stream.step == 0)).sum())
-        for i, name in enumerate(MOTIF_NAMES)
-    }
-    predictions = {"oracle": stream.oracle[:-1], "persistence": stream.obs[:-1]}
-    for who, predicted in predictions.items():
-        error = (predicted - stream.obs[1:]) ** 2
-        for group, channels in stream.groups.items():
-            out[f"mse/{who}/{group}"] = float(error[:, channels].mean())
-    return out
+def make_model(cfg: dict, stream: Stream):
+    """The model named in the config. Only the oracle is given the stream's own predictions."""
+    n_obs = stream.obs.shape[1]
+    match cfg["model"]:
+        case "persistence":
+            return ev.Persistence()
+        case "oracle":
+            return ev.Replay(stream.oracle)
+        case "linear_ar":
+            return ev.LinearAR(n_obs, **cfg["linear_ar"])
+    raise ValueError(f"unknown model {cfg['model']!r}")
+
+
+def online(
+    model,
+    obs: np.ndarray,
+    window: int | None = None,
+    report: Callable[[np.ndarray, int, int], None] | None = None,
+) -> np.ndarray:
+    """Show the model one observation at a time and collect its prediction of the next.
+
+    The model is handed step t + 1 only after its prediction of it has been stored, so nothing can
+    leak. `report(predicted, start, stop)` is called after each window of scored rows.
+    """
+    obs = obs.view()
+    obs.flags.writeable = False
+    predicted = np.empty_like(obs)
+    scored, start = len(obs) - 1, 0
+    for t, seen in enumerate(obs):
+        predicted[t] = model.step(seen)
+        if report and (t + 1 - start == window or t + 1 == scored) and t < scored:
+            report(predicted, start, t + 1)
+            start = t + 1
+    return predicted
 
 
 def run(cfg: dict, name: str) -> Path:
@@ -45,8 +73,29 @@ def run(cfg: dict, name: str) -> Path:
 
     seed_everything(cfg["seed"])
     stream = generate(cfg["world"], cfg["seed"])
+    model = make_model(cfg, stream)
+    references = {"oracle": stream.oracle, "persistence": stream.obs}
     with MetricsLog(out / "metrics.jsonl") as log:
-        log.write(len(stream.obs), **describe(stream))
+
+        def report(predicted: np.ndarray, start: int, stop: int) -> None:
+            row = {}
+            for who, p in {"mse": predicted, **references}.items():
+                for group, value in ev.group_means(ev.errors(p, stream, start, stop)).items():
+                    row[f"{who}/{group}"] = value
+            log.write(stop, **row)
+
+        began = time.perf_counter()
+        predicted = online(model, stream.obs, cfg["eval"]["window"], report)
+        seconds = time.perf_counter() - began
+
+    scores = {
+        "model": cfg["model"],
+        "seed": cfg["seed"],
+        "ms_per_step": 1000 * seconds / len(stream.obs),
+        **ev.summary(predicted, stream),
+    }
+    (out / "summary.json").write_text(json.dumps(scores, indent=2) + "\n")
+    np.savez_compressed(out / "errors.npz", **ev.errors(predicted, stream))
     return out
 
 

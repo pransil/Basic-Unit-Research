@@ -13,6 +13,7 @@ from basic_units.world.oracle import expected_next
 @dataclass(frozen=True)
 class Stream:
     """One row per time step. `oracle[t]` predicts `obs[t + 1]`, as a model's output at t does.
+    `layer0[t]` does too, for someone who knows the ball and the context lamp but no motifs.
 
     The truth arrays name the state shown at t. `motif` is an id from motifs.py (-1 between motifs,
     where `variant` and `step` are -1 too). The cues are `context`, `cell` and `direction`.
@@ -20,6 +21,7 @@ class Stream:
 
     obs: np.ndarray
     oracle: np.ndarray
+    layer0: np.ndarray
     cell: np.ndarray
     direction: np.ndarray
     context: np.ndarray
@@ -27,6 +29,7 @@ class Stream:
     variant: np.ndarray
     step: np.ndarray
     groups: dict[str, slice]
+    split: dict[int, int]  # motif id -> the step at which its variants first differ
 
 
 def _pick(options: tuple[tuple[float, State], ...], draw: float) -> State:
@@ -62,16 +65,19 @@ def generate(cfg: dict, seed: int) -> Stream:
 
     predictions = {state: expected_next(rules, state) for state in set(states)}
     signal = np.stack([rules.render(state) for state in states])
+    no_motifs = np.stack([rules.render(rules.roll_on(state)) for state in states])
     static = noise.normal(0, cfg["noise_std"], (len(states), rules.n_noise))
     truth = np.array(states, dtype=np.int64)
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
     return Stream(
         obs=np.concatenate([signal, static], axis=1).astype(np.float32),
         oracle=np.stack([predictions[state] for state in states]).astype(np.float32),
+        layer0=np.concatenate([no_motifs, np.zeros_like(static)], axis=1).astype(np.float32),
         **{name: truth[:, i] for i, name in enumerate(State._fields)},
         groups={
             "retina": slice(0, rules.n_cells),
             "lamps": slice(rules.n_cells, n_signal),
             "noise": slice(n_signal, n_obs),
         },
+        split=rules.split,
     )

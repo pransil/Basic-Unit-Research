@@ -50,6 +50,11 @@ class Rules:
         while self.orbit[-1][:2] != (0, -1):
             self.orbit.append(State(*self._roll(*self.orbit[-1][:2])))
         self.p_start, self.p_flip = self._rates(motifs, cfg["context_hold"])
+        # The step at which a motif's variants first differ: only the cue predicts it.
+        self.split = {KICK: 1} | {
+            m: next(i for i, pair in enumerate(zip(*ps, strict=False)) if pair[0] != pair[1])
+            for m, ps in self.patterns.items()
+        }
 
         self.next_states = cache(self._next_states)
         self.render = cache(self._render)
@@ -65,8 +70,10 @@ class Rules:
                 raise ValueError(f"{name}: needs exactly two patterns, one per cue value")
             if patterns[0][0] != patterns[1][0]:
                 raise ValueError(f"{name}: both variants must start the same, so the cue matters")
-            if patterns[0] == patterns[1]:
-                raise ValueError(f"{name}: the two variants must differ")
+            if all(a == b for a, b in zip(*patterns, strict=False)):
+                raise ValueError(
+                    f"{name}: the two variants must differ before the shorter one ends"
+                )
         if len(self.kick_cells) != 2 or len(self.jumps) != 2 or self.jumps[0] == self.jumps[1]:
             raise ValueError("kick: needs two cells and two jumps, and the jumps must differ")
         for cell, jump in zip(self.kick_cells, self.jumps, strict=True):
@@ -123,7 +130,7 @@ class Rules:
         if state.motif == KICK and state.step == 0:  # the jump, in the direction of the reversal
             cell = state.cell + state.direction * self.jumps[state.variant]
             return ((1.0, state._replace(cell=cell, step=1)),)
-        rolled = State(*self._roll(state.cell, state.direction), state.context)
+        rolled = self.roll_on(state)
         if state.motif != IDLE:
             if state.step + 1 < self._length(state):
                 rolled = rolled._replace(
@@ -144,11 +151,14 @@ class Rules:
         out.append((1 - sum(p for p, _ in out), rolled))
         return tuple((p, s) for p, s in out if p > 0)
 
+    def roll_on(self, state: State) -> State:
+        """What would follow if there were no motifs: the ball rolls, the context lamp holds."""
+        return State(*self._roll(state.cell, state.direction), state.context)
+
     def start_one_off(self, state: State) -> State:
         """The one-off's first step. Its time is drawn by the generator, so it is not in
         `next_states`: nothing in the past gives it away, and the oracle is surprised by it too."""
-        cell, direction = self._roll(state.cell, state.direction)
-        return State(cell, direction, state.context, ONE_OFF, 0, 0)
+        return self.roll_on(state)._replace(motif=ONE_OFF, variant=0, step=0)
 
     def _render(self, state: State) -> np.ndarray:
         out = np.zeros(self.n_signal)

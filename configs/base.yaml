@@ -10,6 +10,14 @@
 #   §9.6 device                               (M3, after a benchmark)
 
 seed: 0
+model: persistence      # persistence | linear_ar | oracle
+
+eval:                   # SPEC §7
+  window: 1000          # steps per row of metrics.jsonl
+
+linear_ar:              # least squares on the last `order` observations (SPEC §7.1)
+  order: 4              # one more than the longest wait inside a motif
+  ridge: 1.0
 
 world:                  # SPEC §3
   steps: 50000          # one stream per seed (§3.3)
