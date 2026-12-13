@@ -1,0 +1,7 @@
+# The best all-round model of the night: plus_p, with a learned gate and sharper recall.
+# Confirmed on fresh seeds in experiments/2026-12-13-phase-1.md.
+base: plus_p.yaml
+model: M3
+fast:
+  key_window: 6
+  temp: 0.3
