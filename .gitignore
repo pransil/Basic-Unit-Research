@@ -1,0 +1,17 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# Runs live OUTSIDE the repo under $BASIC_UNITS_RUNS (default ~/devel/basic-units/runs).
+# These catch strays written by mistake.
+/runs/
+*.pt
+*.ckpt
+*.npz
