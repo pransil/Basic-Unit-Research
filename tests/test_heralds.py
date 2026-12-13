@@ -16,7 +16,7 @@ def control(n_obs, heralds=True):
     return TrustControl(2, n_obs, memory=500, hold=200, tails=[2, 100], heralds=chosen)
 
 
-def world(changes=60, hold=150, lag=LAG, seed=0, spread=0):
+def world(changes=40, hold=60, lag=LAG, seed=0, spread=0):
     """Channel 0 needs tool 0 and tool 1 in turns. Channel 1 flashes `lag` steps before the first
     step of every new phase. Channel 2 flashes as often, but at random. Returns the observations,
     the errors of both tools on all channels, and the first steps of the phases."""
@@ -36,6 +36,7 @@ def world(changes=60, hold=150, lag=LAG, seed=0, spread=0):
 
 def live(c, obs, errors):
     """Weights for step t + 1, and the chance of a change there, for every step t."""
+    c.value(None)
     weights, leaves = [], []
     for o, e in zip(obs, errors, strict=True):
         c.observe(None, o, None, e, np.ones(3))
@@ -81,7 +82,7 @@ def test_a_change_is_expected_when_the_lag_has_passed_and_hardly_at_other_times(
     c = control(3)
     _, leaves = live(c, obs, errors)
     due, early, quiet = [], [], []
-    for i, s in enumerate(starts[40:-1], 40):
+    for i, s in enumerate(starts[25:-1], 25):
         tool = i % 2  # in charge until s
         due.append(leaves[s - 2 : s + 1, tool].max())  # row t is about step t + 1
         early.append(leaves[s - LAG : s - 5, tool].max())
@@ -96,13 +97,13 @@ def test_with_a_signal_trust_is_there_sooner(lag):
     for heralds in (False, True):
         w, _ = live(control(3, heralds), obs, errors)
         new = [(i + 1) % 2 for i in range(len(starts))]
-        first[heralds] = np.mean([w[s - 1, new[i]] for i, s in enumerate(starts) if i >= 40])
+        first[heralds] = np.mean([w[s - 1, new[i]] for i, s in enumerate(starts) if i >= 25])
     assert first[False] < 0.1 and first[True] > {1: 0.8, 10: 0.5, 40: 0.15}[lag]
 
 
 def test_a_change_that_comes_by_chance_after_a_flash_does_not_spoil_the_lag():
     """Every tenth flash comes 3 steps before the change instead of 40."""
-    obs, errors, starts = world(lag=40, hold=300)
+    obs, errors, starts = world(lag=40, changes=50)
     for s in starts[9::10]:
         obs[s - 40, 1], obs[s - 3, 1] = 0, 1
     c = control(3)

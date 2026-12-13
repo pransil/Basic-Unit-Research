@@ -10,7 +10,16 @@ import pytest
 from basic_units import models
 from basic_units.levels import Levels
 from basic_units.run import online
-from basic_units.trust import Nothing, OwnHistory, Rest, TrustControl
+from basic_units.trust import (
+    DISAGREE,
+    FALLING,
+    RANDOM,
+    Kinds,
+    Nothing,
+    OwnHistory,
+    Rest,
+    TrustControl,
+)
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import seed_everything
 from basic_units.world.generator import generate
@@ -160,9 +169,43 @@ def test_a_tool_that_learns_where_it_is_trusted_does_not_settle_for_a_compromise
     assert left[True] < 0.25 * left[False]
 
 
+class SoSo:
+    """Always a bit off, so it is the safe choice whenever something unusual goes on."""
+
+    cost = 1.0
+
+    def __init__(self, rng):
+        self._rng = rng
+
+    def step(self, obs, target=None):
+        return 0.3 + 0.3 * self._rng.normal(size=1)
+
+
+def test_a_tool_that_seeks_surprises_learns_what_the_others_leave_undone():
+    """Mostly nothing happens. Now and then 1, 0, 1 comes along, and the last 1 can be known. The
+    so-so tool takes the steps that go wrong, so a tool that learns only where it is trusted never
+    gets to learn them. (When to listen to it is for the gate to find out.)"""
+    rng = np.random.default_rng(0)
+    x = np.zeros(6000)
+    starts = np.cumsum(rng.integers(20, 60, 140))
+    starts = starts[starts < 5990]
+    x[starts], x[starts + 2] = 1, 1
+    last = starts[starts > 3000] + 2
+    says = {}
+    for seeks in (False, True):
+        tools = [OwnHistory(1, 4, 0.01), SoSo(np.random.default_rng(1))]
+        model = trusting([*tools, OwnHistory(1, 4, 0.01, seeks=seeks)])
+        parts = np.array([model.step(np.array([v])) * 0 + model.parts[2] for v in x])
+        says[seeks] = parts[last - 1].mean()
+    assert says[False] < 0.2 and says[True] > 0.9
+
+
 def test_levels_tell_a_tool_how_much_it_was_trusted():
     class Listens:
-        cost, focus = 1.0, None
+        cost = 1.0
+
+        def __init__(self):
+            self.focus = None
 
         def step(self, obs, target=None):
             return np.zeros(1)
@@ -230,6 +273,62 @@ def test_the_next_layer_stays_silent_when_nothing_can_be_done_about_the_rest():
     assert np.abs(online(layered, obs)[1000:]).mean() < 0.05
 
 
+# ---------------------------------------------------------------- kinds of error
+
+
+def test_doubt_comes_from_the_trust_that_was_earned_and_not_from_the_learned_gate():
+    """A gate is trained to make the error small, so its weights are not chances."""
+
+    class Sure:
+        def value(self, features, prior):
+            return np.array([[1.0], [0.0]])
+
+        def learn(self, *_):
+            pass
+
+    levels = Levels([Copies(np.ones(50)), Copies(-np.ones(50))], 1, "mixture", control())
+    levels.control.gate = Sure()
+    for _ in range(20):
+        out = levels.step(np.zeros(1))  # both are equally wrong
+    assert out[0] == 1 and levels.doubt()[0] == pytest.approx(1, abs=0.01)
+
+
+def kinds(error, doubt):
+    k = Kinds(1)
+    for e, d in zip(error, doubt, strict=True):
+        k.update(np.array([e]), np.array([d]))
+    return k.verdict()[0]
+
+
+def test_the_three_kinds_of_error():
+    chance = np.random.default_rng(0).normal(size=20000) ** 2
+    none, steps = np.zeros(20000), np.arange(20000)
+    assert kinds(chance, none) == RANDOM
+    assert kinds(chance, none + 0.5) == DISAGREE
+    assert kinds(chance * np.exp(-steps / 8000), none) == FALLING
+
+
+def test_chance_alone_is_hardly_ever_taken_for_progress():
+    rng, wrong = np.random.default_rng(0), 0
+    k = Kinds(200)
+    for t in range(12000):
+        k.update(rng.normal(size=200) ** 2, np.zeros(200))
+        if t % 1000 == 999 and t > 3000:
+            wrong += (k.verdict() == FALLING).mean() / 9
+    assert wrong < 0.02
+
+
+def test_turns_of_good_and_bad_phases_are_not_taken_for_progress():
+    rng, wrong = np.random.default_rng(0), []
+    phase = np.cumsum(rng.random((20000, 100)) < 1 / 300, axis=0) % 2
+    k = Kinds(100)
+    for t in range(20000):
+        k.update(rng.normal(size=100) ** 2 * np.where(phase[t], 1.0, 0.05), np.zeros(100))
+        if t % 1000 == 999 and t > 4000:
+            wrong.append((k.verdict() == FALLING).mean())
+    assert np.mean(wrong) < 0.03
+
+
 # ---------------------------------------------------------------- the model
 
 
@@ -256,6 +355,13 @@ def test_the_combined_model_runs_with_more_rounds(rest, rounds):
     seed_everything(0)
     built = models.build("combined_learned", cfg, stream.obs.shape[1])
     assert np.isfinite(online(built, stream.obs)).all() and (built.doubt() >= 0).all()
+
+
+def test_focus_can_be_switched_off():
+    cfg = small("combined", "levels.use=[mean,sequence]", "levels.focus=false")
+    built = models.build("combined", cfg, 3)
+    online(built, np.random.default_rng(0).normal(size=(30, 3)))
+    assert built.levels[1].focus == 1
 
 
 def test_a_learned_gate_starts_from_the_trust_that_was_earned():

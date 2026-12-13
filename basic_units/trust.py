@@ -12,6 +12,7 @@ it was trusted (online expectation-maximisation for a hidden Markov model).
 
 from __future__ import annotations
 
+from collections import deque
 from math import lgamma, log
 
 import numpy as np
@@ -26,14 +27,17 @@ class OwnHistory:
 
     `focus` says how much to learn from the coming target, per channel: 1 = fully, 0 = not at all.
     A tool that only learns where it is trusted becomes good at its own job, instead of settling for
-    a compromise between that and what other tools are for."""
+    a compromise between that and what other tools are for. With `seeks`, it also learns from every
+    step that surprised the tool in charge, trusted or not: it looks for work that nobody does."""
 
-    def __init__(self, n_obs: int, order: int, ridge: float):
+    focus = 1.0  # learn fully, unless somebody says otherwise
+
+    def __init__(self, n_obs: int, order: int, ridge: float, seeks: bool = False):
         n = order + 1
         self._p = np.tile(np.eye(n) / ridge, (n_obs, 1, 1))
         self._w, self._x = np.zeros((n_obs, n)), np.zeros((n_obs, n))
         self._x[:, -1] = 1  # constant
-        self._started, self.focus = False, np.ones(n_obs)
+        self._started, self.focus, self.seeks = False, np.ones(n_obs), seeks
         self.cost = 4 * n_obs * n * n
 
     def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
@@ -41,7 +45,8 @@ class OwnHistory:
         x = self._x
         if self._started:
             px = np.einsum("cij,cj->ci", self._p, x)
-            gain = (self.focus / (1 + self.focus * (x * px).sum(1)))[:, None] * px
+            focus = np.broadcast_to(self.focus, len(x))
+            gain = (focus / (1 + focus * (x * px).sum(1)))[:, None] * px
             self._w += gain * (target - (x * self._w).sum(1))[:, None]
             self._p -= gain[:, :, None] * px[:, None, :]
         x[:, 1:-1] = x[:, :-2].copy()
@@ -94,6 +99,51 @@ class Rest:
         return self.first.stats() | {k.replace("weight/", "rest/"): v for k, v in rest.items()}
 
 
+RANDOM, DISAGREE, FALLING = 0, 1, 2
+
+
+class Kinds:
+    """Sorts the error of every channel into one of three kinds, each asking for something else.
+
+    FALLING    it is lower than it was, by more than chance explains: keep learning
+    DISAGREE   the tools predict different things, and that is a good part of the error: look again,
+               or act to find out
+    RANDOM     the tools agree and nothing improves. That does not prove chance: it means that none
+               of these tools can do better yet
+    """
+
+    def __init__(self, n_obs: int, block: int = 500, blocks: int = 16, share: float = 0.1):
+        """Errors are averaged over blocks of steps. How much the blocks differ among themselves
+        shows how far chance goes, also where good and bad phases take turns."""
+        self._block, self.share, self._n = block, share, 0
+        self._error, self._doubt = np.zeros(n_obs), np.zeros(n_obs)
+        self._errors, self._doubts = deque(maxlen=blocks), deque(maxlen=blocks)
+
+    def update(self, square: np.ndarray, doubt: np.ndarray) -> None:
+        """Squared error of the last prediction, and the doubt there was about it."""
+        self._n += 1
+        self._error += square / self._block
+        self._doubt += doubt / self._block
+        if self._n % self._block == 0:
+            self._errors.append(self._error)
+            self._doubts.append(self._doubt)
+            self._error, self._doubt = np.zeros_like(square), np.zeros_like(square)
+
+    def verdict(self) -> np.ndarray:
+        """One kind per channel. Nothing is called falling before there are 6 blocks."""
+        if not self._errors:
+            return np.full(len(self._error), DISAGREE)
+        errors = np.array(self._errors)
+        out = np.where(np.mean(self._doubts, 0) > self.share * errors.mean(0), DISAGREE, RANDOM)
+        if len(errors) < 6:
+            return out
+        half = len(errors) // 2
+        before, recent = errors[:half], errors[half:]
+        unsure = np.sqrt(before.var(0, ddof=1) / len(before) + recent.var(0, ddof=1) / len(recent))
+        fall = before.mean(0) - recent.mean(0)
+        return np.where(fall > np.maximum(3 * unsure, 0.02 * before.mean(0)), FALLING, out)
+
+
 class TrustControl:
     """One chain per channel, with the tools as its states.
 
@@ -121,7 +171,8 @@ class TrustControl:
         self._tails = np.array(tails, float)[:, None, None]
         self.on = np.ones(n_tools, dtype=bool)
         self.trust = np.full(shape, 1 / n_tools)  # in hindsight: after the last error was seen
-        self._ahead = self.trust.copy()  # for the next step, before its error is seen
+        self.surprise = np.zeros(n_obs)  # from 0 to 1: how unusual the last error was
+        self.ahead = self.trust.copy()  # for the next step, before its error is seen
         self._square = np.zeros((len(tails), *shape))  # tail, tool, channel
         self._fit, self._count = np.zeros_like(self._square), np.zeros(shape)
         self._scale = np.ones(n_obs)
@@ -171,7 +222,10 @@ class TrustControl:
         every = -(tails + 1) / 2 * np.log1p(square / (tails * sizes)) - np.log(sizes) / 2
         every += self._norm
         fits = self._best(every)
-        joint = self._joint() * np.exp(fits - fits.max(0))[None]
+        ahead = self._joint()
+        expected, came = (ahead.sum(0) * self._best(sizes)).sum(0), (ahead.sum(0) * square).sum(0)
+        self.surprise = came / (came + 10 * expected)
+        joint = ahead * np.exp(fits - fits.max(0))[None]
         joint /= joint.sum((0, 1))
         self.trust = joint.sum(0)
         stays = np.eye(len(self.on), dtype=bool)
@@ -188,8 +242,8 @@ class TrustControl:
     def value(self, features: np.ndarray | None) -> np.ndarray:
         self.trust = self.trust * self.on[:, None]
         self.trust /= self.trust.sum(0)
-        self._ahead = self._joint().sum(0)
+        self.ahead = self._joint().sum(0)
         if self.gate is None:
-            return self._ahead
+            return self.ahead
         self.gate.on = self.on
-        return self.gate.value(features, np.log(self._ahead + 1e-9))
+        return self.gate.value(features, np.log(self.ahead + 1e-9))

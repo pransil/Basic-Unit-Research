@@ -92,6 +92,10 @@ class FastSlow:
         self._logged["gate"].append(self._g.mean())
         return self.slow_prediction + self._g * self._read
 
+    def doubt(self) -> np.ndarray:
+        """That of the levels below, and how undecided the gate is about what the fast unit says."""
+        return self.slow.doubt() + self._g * (1 - self._g) * self._read**2
+
     def _features(self, error: np.ndarray, fast_error: np.ndarray) -> np.ndarray:
         """What a learned gate sees: the slow unit's state and the last errors of slow alone and of
         slow + fast, in units of the usual error and cut off at 5 (SPEC §4.3)."""
@@ -217,11 +221,19 @@ def _slow(cfg: dict, n_obs: int, **changes) -> SlowUnit:
 
 def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
     c = cfg["levels"]
+
+    def own_history(**kind) -> OwnHistory:
+        tool = OwnHistory(n_obs, c["order"], cfg["linear_ar"]["ridge"], **kind)
+        if not c["focus"]:
+            del tool.focus  # so nobody tells it what it was trusted with
+        return tool
+
     make = {
         "nothing": Nothing,
         "persistence": ev.Persistence,
         "mean": lambda: RunningAverage(n_obs, c["mean_rate"]),
-        "sequence": lambda: OwnHistory(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
+        "sequence": own_history,
+        "seeker": lambda: own_history(seeks=True),
         "linear": lambda: ev.LinearAR(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
         "small": lambda: _slow(cfg, n_obs, hidden=c["small_hidden"]),
         "full": lambda: _slow(cfg, n_obs),
@@ -246,7 +258,7 @@ def _trust(use: list[str], cfg: dict, n_obs: int, learned: bool, heralds: bool) 
 def _learned_control(structure: str, use: list[str], cfg: dict, n_obs: int) -> LearnedControl:
     c, n = cfg["levels"], len(use)
     state = cfg["slow"]["hidden"] if "full" in use else c["small_hidden"]
-    state = state if {"full", "small"} & set(use) else 0
+    state = state if {"full", "small"} & set(use) and c["sees_state"] else 0
     return LearnedControl(n, n_obs, state + n * n_obs, structure, c["hidden"], c["lr"])
 
 
@@ -256,14 +268,15 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels | Rest:
     levels = _make_levels(use, cfg, n_obs)
     if kind == "combined":
         control = _trust(use, cfg, n_obs, learned, heralds=True)
-        first = Levels(levels, n_obs, "mixture", control, names=use)
+        sees = {"sees_state": c["sees_state"]}
+        first = Levels(levels, n_obs, "mixture", control, names=use, **sees)
         if not c["rest"]:
             return first
         more, whole = ["nothing", *c["rest"]], first
         for _ in range(c["rounds"]):
             control = _trust(more, cfg, n_obs, learned, heralds=False)
             tools = _make_levels(more, cfg, n_obs)
-            whole = Rest(whole, Levels(tools, n_obs, "mixture", control, names=more))
+            whole = Rest(whole, Levels(tools, n_obs, "mixture", control, names=more, **sees))
         return whole
     structure, n = kind.replace("mix", "mixture"), len(levels)
     costs = [level.cost for level in levels]
@@ -273,7 +286,7 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels | Rest:
         control = GreedyControl(n, n_obs, costs, **settings, gate=control)
     elif control is None:
         control = RecordControl(n, n_obs, structure, c["taus"], c["temp"], c["lam"], costs)
-    return Levels(levels, n_obs, structure, control, names=use)
+    return Levels(levels, n_obs, structure, control, names=use, sees_state=c["sees_state"])
 
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):

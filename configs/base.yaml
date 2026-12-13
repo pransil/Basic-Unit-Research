@@ -58,7 +58,8 @@ gate:                   # SPEC §4.3
 levels:                 # for mix, stack and greedy: an experiment, not in the SPEC (levels.py)
   use: [persistence, mean, linear, small, full]  # in the order of a stack, simplest first
   mean_rate: 0.002      # averaging rate of "mean"
-  order: 8              # steps that "linear" looks back
+  order: 8              # steps that "linear", "sequence" and "seeker" look back
+  focus: true           # combined: "sequence" and "seeker" learn where they are trusted
   small_hidden: 16      # units of "small"; "full" is the slow unit above
   taus: [1, 10, 100, 1000]  # time scales of the track record, in steps
   temp: 0.5             # of the weights: lower = the best level takes all
@@ -77,6 +78,7 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
     heralds: null       # {proof: 10, loud: 4}: find flashes that announce a change (heralds.py)
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
+  sees_state: true      # learned control: sees the slow unit's state, besides the last errors
 
 cache_slow: false       # reuse recorded slow-unit runs; the numbers are the same, only faster
 

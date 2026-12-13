@@ -219,10 +219,20 @@ class Levels:
     from the target of its last prediction, and predicts again. `cost` is its compute per step.
     """
 
-    def __init__(self, levels: list, n_obs: int, structure: str, control, names=None, usual=0.002):
+    def __init__(
+        self,
+        levels: list,
+        n_obs: int,
+        structure: str,
+        control,
+        names=None,
+        usual=0.002,
+        sees_state=True,
+    ):
         if structure not in ("mixture", "stack", "greedy"):
             raise ValueError(f"unknown structure {structure!r}")
         self.levels, self.structure, self.control = levels, structure, control
+        self._sees_state = sees_state
         self.names = names or [str(i) for i in range(len(levels))]
         self.parts = np.zeros((len(levels), n_obs))  # last output of every level
         self.weights = np.zeros_like(self.parts)
@@ -259,8 +269,10 @@ class Levels:
             self.control.observe(self.parts, target, without, self._errors, usual)
             targets = without
             for k, level in enumerate(self.levels):
-                if hasattr(level, "focus") and hasattr(self.control, "trust"):
+                if "focus" in vars(level) and hasattr(self.control, "trust"):
                     level.focus = self.control.trust[k]
+                    if getattr(level, "seeks", False):
+                        level.focus = np.maximum(level.focus, self.control.surprise)
         self.parts = np.stack(
             [
                 level.step(obs, to_learn) if on else np.zeros(len(obs))
@@ -273,17 +285,21 @@ class Levels:
         return (self.weights * self.parts).sum(0)
 
     def _features(self) -> np.ndarray:
-        """What learned control sees: the state of the most complex level, and every level's last
-        error in units of the usual one, cut off at 5. The same for both structures."""
-        errors = self._errors / np.sqrt(self._usual.value() + 1e-4)
-        return np.concatenate([np.tanh(np.asarray(self.x)), np.clip(errors, -5, 5).ravel()])
+        """What learned control sees: every level's last error in units of the usual one, cut off at
+        5, and (if `sees_state`) the state of the most complex level."""
+        errors = np.clip(self._errors / np.sqrt(self._usual.value() + 1e-4), -5, 5).ravel()
+        if not self._sees_state:
+            return errors
+        return np.concatenate([np.tanh(np.asarray(self.x)), errors])
 
     def doubt(self) -> np.ndarray:
         """How far the levels disagree, per channel: the variance of the prediction if the weights
         were chances. High while it is undecided which level is right. Not the same as the usual
-        error, which is also high for noise that every level agrees on."""
+        error, which is also high for noise that every level agrees on. Where the control earns
+        trust from evidence (trust.py), that is used, and not what a learned gate made of it."""
         w, p = self.weights, self.parts
         if self.structure == "mixture":
+            w = getattr(self.control, "ahead", w)
             return (w * (p - (w * p).sum(0)) ** 2).sum(0)
         if self.structure == "greedy":
             w = self.control.chance()
