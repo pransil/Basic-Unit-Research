@@ -26,11 +26,11 @@ def errors(
     channels, and for each lamp by itself."""
     stop = len(stream.obs) - 1 if stop is None else stop
     square = (predicted[start:stop] - stream.obs[start + 1 : stop + 1]) ** 2
-    lamps = square[:, stream.groups["lamps"]]
+    lamps, noise = square[:, stream.groups["lamps"]], square[:, stream.groups["noise"]]
     return {
         "retina": square[:, stream.groups["retina"]].mean(1),
         **{f"lamp{i}": lamps[:, i] for i in range(lamps.shape[1])},
-        "noise": square[:, stream.groups["noise"]].mean(1),
+        "noise": noise.mean(1) if noise.shape[1] else np.full(len(square), np.nan),
     }
 
 

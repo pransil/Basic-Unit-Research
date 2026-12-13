@@ -22,6 +22,7 @@ import numpy as np
 import yaml
 
 from basic_units import eval as ev
+from basic_units import models
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import run_metadata, seed_everything
 from basic_units.utils.runs import MetricsLog, new_run_dir
@@ -38,7 +39,7 @@ def make_model(cfg: dict, stream: Stream):
             return ev.Replay(stream.oracle)
         case "linear_ar":
             return ev.LinearAR(n_obs, **cfg["linear_ar"])
-    raise ValueError(f"unknown model {cfg['model']!r}")
+    return models.build(cfg["model"], cfg, n_obs)
 
 
 def online(
@@ -82,7 +83,7 @@ def run(cfg: dict, name: str) -> Path:
             for who, p in {"mse": predicted, **references}.items():
                 for group, value in ev.group_means(ev.errors(p, stream, start, stop)).items():
                     row[f"{who}/{group}"] = value
-            log.write(stop, **row)
+            log.write(stop, **row, **(model.stats() if hasattr(model, "stats") else {}))
 
         began = time.perf_counter()
         predicted = online(model, stream.obs, cfg["eval"]["window"], report)
