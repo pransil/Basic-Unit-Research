@@ -1,0 +1,77 @@
+"""Generates one long stream of observations, with ground truth and the oracle's predictions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from basic_units.world.motifs import IDLE, Rules, State
+from basic_units.world.oracle import expected_next
+
+
+@dataclass(frozen=True)
+class Stream:
+    """One row per time step. `oracle[t]` predicts `obs[t + 1]`, as a model's output at t does.
+
+    The truth arrays name the state shown at t. `motif` is an id from motifs.py (-1 between motifs,
+    where `variant` and `step` are -1 too). The cues are `context`, `cell` and `direction`.
+    """
+
+    obs: np.ndarray
+    oracle: np.ndarray
+    cell: np.ndarray
+    direction: np.ndarray
+    context: np.ndarray
+    motif: np.ndarray
+    variant: np.ndarray
+    step: np.ndarray
+    groups: dict[str, slice]
+
+
+def _pick(options: tuple[tuple[float, State], ...], draw: float) -> State:
+    """The option a uniform draw in [0, 1) falls on, when they are laid end to end."""
+    for p, state in options:
+        draw -= p
+        if draw < 0:
+            return state
+    return options[-1][1]  # rounding left a sliver past the end
+
+
+def _walk(rules: Rules, steps: int, window: list | None, rng: np.random.Generator) -> list[State]:
+    """The sequence of states. `window` is when the one-off may start, as shares of the stream."""
+    state = rules.orbit[rng.integers(len(rules.orbit))]
+    due = None if window is None else rng.uniform(*window) * steps
+    draws = rng.random(steps)
+    states = [state]
+    for t in range(1, steps):
+        if due is not None and t >= due and state.motif == IDLE:
+            state, due = rules.start_one_off(state), None
+        else:
+            state = _pick(rules.next_states(state), draws[t])
+        states.append(state)
+    return states
+
+
+def generate(cfg: dict, seed: int) -> Stream:
+    """The stream for a `world` config and a seed. Events and noise have separate random streams, so
+    changing the noise channels leaves the events as they were."""
+    rules = Rules(cfg)
+    events, noise = np.random.default_rng(seed).spawn(2)
+    states = _walk(rules, cfg["steps"], cfg["motifs"]["one_off"]["window"], events)
+
+    predictions = {state: expected_next(rules, state) for state in set(states)}
+    signal = np.stack([rules.render(state) for state in states])
+    static = noise.normal(0, cfg["noise_std"], (len(states), rules.n_noise))
+    truth = np.array(states, dtype=np.int64)
+    n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
+    return Stream(
+        obs=np.concatenate([signal, static], axis=1).astype(np.float32),
+        oracle=np.stack([predictions[state] for state in states]).astype(np.float32),
+        **{name: truth[:, i] for i, name in enumerate(State._fields)},
+        groups={
+            "retina": slice(0, rules.n_cells),
+            "lamps": slice(rules.n_cells, n_signal),
+            "noise": slice(n_signal, n_obs),
+        },
+    )

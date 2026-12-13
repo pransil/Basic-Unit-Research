@@ -3,7 +3,6 @@
 #
 # Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
 # has decided them (docs/decisions/), so nothing can run on an undecided default:
-#   §9.1 motif set, rates, variant rules      (M1; starting mean gaps 40, 150, 600 + 1 one-off)
 #   §9.2 truncated BPTT window K, update rate (M3)
 #   §9.3 memory key                           (M4)
 #   §9.4 credit counterfactual                (M5)
@@ -20,3 +19,20 @@ world:                  # SPEC §3
   n_lamps: 3            # motif and cue channels
   n_noise: 8            # channels with no rule
   noise_std: 1.0
+  context_hold: 200     # mean steps between flips of the context lamp; null = never flips
+  motifs:               # §9.1, decided: docs/decisions/2026-12-12-motif-set.md
+                        # mean_gap = mean steps from onset to onset; null = motif off
+                        # two variants each, in the order of the cue: variant 0, variant 1
+    blink:              # lamp 0; cue: context lamp off / on
+      mean_gap: 40
+      patterns: [[1, 0, 1], [1, 0, 0, 1]]
+    kick:               # ball reverses one step, then jumps; cue: the ball's cell
+      mean_gap: 150
+      cells: [6, 9]
+      jumps: [2, 4]
+    pulse:              # lamp 1; cue: ball moving left / right
+      mean_gap: 600
+      patterns: [[0.25, 0.5, 0.75, 0], [0.25, 0.5, 0.75, 1, 0]]
+    one_off:            # lamps 0 and 1 together, once per stream
+      window: [0.2, 0.5]  # when, as a share of the stream; null = off
+      pattern: [[1, 1], [0, 1], [1, 0]]

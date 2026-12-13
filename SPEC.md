@@ -205,6 +205,7 @@ Each milestone ends with tests that pass (`./test`) and a short summary in `docs
 ## 9. Open design questions (the user's call)
 
 1. Exact motif set, rates and variant rules (§3.1). Starting values above.
+   **Decided:** `docs/decisions/2026-12-12-motif-set.md`.
 2. Online learning schedule: truncated BPTT window `K` and update every step vs every `K` steps.
 3. Memory key: a window of raw observations, or the slow unit's hidden state.
 4. Credit counterfactual: exact (one extra read per memory) or first-order estimate.
