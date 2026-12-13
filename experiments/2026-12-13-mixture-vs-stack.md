@@ -193,4 +193,5 @@ Runs: `20261213T190304Z-sweep-fin-linear-s10-86afd4`, `20261213T190412Z-sweep-fi
 `20261213T190505Z-sweep-fin-sharpm3-s10-d738ef`, `20261213T190719Z-sweep-fin-record-s10-29dc65`,
 `20261213T190954Z-sweep-fin-learned-s10-9eafc0`, `20261213T191304Z-sweep-fin-fast-s10-e397a9`,
 `20261213T191310Z-sweep-fin1-linear-s10-fd2941`, `20261213T191357Z-sweep-fin1-sharpm3-s10-f831ba`,
-`20261213T191932Z-sweep-fin1-levels-s10-f06ed9`, DETAIL_RUN.
+`20261213T191932Z-sweep-fin1-levels-s10-f06ed9`,
+`20261213T195225Z-levels-detail-s400-8b830a` (rule changes, doubt, losing a tool). Best design: `configs/greedy.yaml`.

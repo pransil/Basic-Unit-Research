@@ -51,4 +51,5 @@ review and `SPEC.md` is unchanged, so this file records direction, not a finishe
 - Point 8 gives the price of compute a meaning: price divided by importance.
 - A world with actions and rewards is a separate design step, to be agreed with the user before it is built.
 
-Experiments: `experiments/2026-12-13-mixture-vs-stack.md` and `experiments/2026-12-13-gpu-batching.md`.
+Experiments: `experiments/2026-12-13-mixture-vs-stack.md` (points 1, 4, 5, 7, 8),
+`experiments/2026-12-13-gpu-batching.md` (point 2) and `experiments/2026-12-13-delays.md` (point 6).
