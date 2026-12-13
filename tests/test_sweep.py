@@ -45,3 +45,13 @@ def test_sweep_runs_each_setting_on_each_seed(runs_root, capsys):
         assert r["stats"]["mse/retina"]["mean"] == pytest.approx(mean)
     printed = capsys.readouterr().out
     assert "base model=oracle" in printed and "skill/retina" in printed
+
+
+def test_first_seed_shifts_the_seeds(runs_root, capsys):
+    argv = ["--config", BASE, "--seeds", "2", "--first-seed", "100", "--jobs", "1"]
+    assert sweep.main([*argv, "--set", "world.steps=400"]) == 0
+    results = json.loads(next(runs_root.glob("*sweep*/results.json")).read_text())
+    seeds = [
+        json.loads((runs_root / d / "meta.json").read_text())["seed"] for d in results[0]["runs"]
+    ]
+    assert seeds == [100, 101]

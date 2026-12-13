@@ -147,3 +147,28 @@ def test_m1_and_m2_differ_only_in_decay():
     cfg = load_config(BASE, ["slow.hidden=8"])
     assert models.build("M1", cfg, 4).fast.decay == "fixed"
     assert models.build("M2", cfg, 4).fast.decay == "credit"
+
+
+@pytest.mark.parametrize("size, close", [(1e-3, True), (3.0, False)])
+def test_first_order_credit_matches_exact_credit_only_for_small_contributions(size, close):
+    """Both estimate the same thing; the first-order one drops the memory's squared effect and the
+    rescaling of the other shares, which only vanish when one memory barely matters."""
+    gains = {}
+    for credit in ("exact", "first_order"):
+        cfg = load_config(BASE, [f"fast.credit={credit}", "fast.temp=1e9", "gate.rate=1.0"])
+        m = models.FastSlow(FixedSlow(3), cfg, 3, decay="credit")
+        m.step(np.zeros(3, np.float32))
+        for sign in (1, -1):  # two memories that cancel, so leaving one out shifts the read
+            m.fast.write(m._query, sign * size * np.ones(3))
+        m._read = m.fast.read(m._query)
+        gains[credit] = m._gains(np.ones(3))
+    first, second = gains["exact"], gains["first_order"]
+    assert np.sign(second).tolist() == [1, -1]
+    # leaving out one of two doubles the other's share, so exact is twice the first-order size
+    assert np.allclose(first, 2 * second, rtol=0.01) == close
+
+
+def test_unknown_credit_is_refused():
+    cfg = load_config(BASE, ["fast.credit=guess"])
+    with pytest.raises(ValueError, match="credit"):
+        models.FastSlow(FixedSlow(3), cfg, 3, decay="credit")

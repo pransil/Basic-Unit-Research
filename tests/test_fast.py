@@ -150,6 +150,15 @@ def test_leaving_out_the_only_memory_reads_zero():
     assert b.leave_one_out().tolist() == [[0, 0, 0]]
 
 
+def test_credit_stays_with_its_memory_when_others_are_deleted():
+    b = bank(decay="credit", lam=0.01)
+    for _ in range(3):
+        b.write(np.zeros(2), np.ones(3))
+    b.credit[:3], b.strength[0] = [1, 2, 3], 0.01  # the first one is about to go
+    b.fade()
+    assert b.credit[:2].tolist() == [2, 3]
+
+
 def test_replacement_starts_with_a_clean_record():
     b = bank(capacity=1, decay="credit")
     b.write(np.zeros(2), np.ones(3))

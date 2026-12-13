@@ -37,7 +37,9 @@ class FastSlow:
             "relative",
         ):
             raise ValueError(f"unknown fast.key {f['key']!r} or fast.threshold {f['threshold']!r}")
-        self.theta = f["theta_write"]
+        if f["credit"] not in ("exact", "first_order"):
+            raise ValueError(f"unknown fast.credit {f['credit']!r}")
+        self.theta, self.credit = f["theta_write"], f["credit"]
         self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
         n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
         bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share")
@@ -76,8 +78,13 @@ class FastSlow:
     def _gains(self, error: np.ndarray) -> np.ndarray:
         """How much worse the last prediction would have been without each memory. Errors are
         squared, divided by what is usual for their channel, and summed, so 1 is one channel's
-        ordinary error. That puts credit on the scale its decay formula needs (softplus)."""
+        ordinary error. That puts credit on the scale its decay formula needs (softplus).
+
+        "first_order" replaces the second prediction by the slope of the error in each memory's
+        strength, times that strength (SPEC §9.4)."""
         g, scale = self.gate.value(), self._scale()
+        if self.credit == "first_order":
+            return 2 * self.fast.contributions() @ (g * (error - g * self._read) / scale)
         without = ((error - g * self.fast.leave_one_out()) ** 2 / scale).sum(1)
         return without - ((error - g * self._read) ** 2 / scale).sum()
 

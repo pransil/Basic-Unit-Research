@@ -54,10 +54,14 @@ class FastUnit:
         self.share = similar / similar.sum()
         return (self.strength[:n] * self.share) @ self.values[:n]
 
+    def contributions(self) -> np.ndarray:
+        """What each memory added to the last read."""
+        return (self.strength[: self._n] * self.share)[:, None] * self.values[: self._n]
+
     def leave_one_out(self) -> np.ndarray:
         """What the last read would have been without each memory in turn. Exact, and as cheap as a
         read: taking one out only rescales the softmax shares of the others."""
-        parts = (self.strength[: self._n] * self.share)[:, None] * self.values[: self._n]
+        parts = self.contributions()
         rest = 1 - self.share[:, None]
         others = parts.sum(0) - parts
         return np.divide(others, rest, out=np.zeros_like(others), where=rest > 1e-9)

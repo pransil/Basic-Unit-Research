@@ -77,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="basic_units.sweep", description=__doc__)
     many = {"nargs": "+", "action": "extend", "default": []}
     parser.add_argument("--config", nargs="+", required=True)
-    parser.add_argument("--seeds", type=int, default=5, help="runs seeds 0 .. N-1")
+    parser.add_argument("--seeds", type=int, default=5, help="how many seeds to run")
+    parser.add_argument("--first-seed", type=int, default=0, help="the first of them")
     parser.add_argument("--set", dest="overrides", **many)
     parser.add_argument("--vary", **many)
     parser.add_argument("--jobs", type=int, default=8)
@@ -91,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     jobs = [
         (config, [*args.overrides, *combo, f"seed={seed}"], Path(config).stem)
         for config, combo in settings
-        for seed in range(args.seeds)
+        for seed in range(args.first_seed, args.first_seed + args.seeds)
     ]
     if args.jobs == 1:
         dirs = [_one(job) for job in jobs]
