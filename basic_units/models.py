@@ -216,7 +216,9 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
     }
     if unknown := set(c["use"]) - set(make):
         raise ValueError(f"unknown level {sorted(unknown)} (known: {list(make)})")
-    levels = [make[level]() for level in c["use"]]
+    # the full unit is made first, so its random start does not depend on the other levels
+    made = {level: make[level]() for level in sorted(c["use"], key=lambda level: level != "full")}
+    levels = [made[level] for level in c["use"]]
     structure, n = "mixture" if name.startswith("mix") else "stack", len(levels)
     if name.endswith("_learned"):
         state = cfg["slow"]["hidden"] if "full" in c["use"] else c["small_hidden"]

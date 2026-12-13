@@ -281,6 +281,15 @@ def test_both_structures_start_from_the_same_levels():
     assert all(np.array_equal(built[0], other) for other in built[1:])
 
 
+def test_the_full_slow_unit_starts_the_same_whatever_the_other_levels():
+    weights = []
+    for use in ("[full]", "[small,full]", "[persistence,mean,linear,small,full]"):
+        seed_everything(3)
+        built = models.build("stack", config("stack", f"levels.use={use}"), 27)
+        weights.append(built.levels[-1].cell.W.detach().numpy())
+    assert np.array_equal(weights[0], weights[1]) and np.array_equal(weights[0], weights[2])
+
+
 def test_costs_rise_with_the_level():
     built = models.build("mix", copy.deepcopy(BASE) | {"model": "mix"}, 27)
     costs = [level.cost for level in built.levels]
