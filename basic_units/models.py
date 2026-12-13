@@ -1,14 +1,139 @@
 """The models compared in SPEC §4.5, assembled from the units.
 
 M0   slow unit alone
+M1   slow unit + fast unit with a fixed decay, weighed by the reliability gate
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from basic_units.units import slow as slow_module
+from basic_units.units.fast import FastUnit
+from basic_units.units.gate import ReliabilityGate, RunningMean
 from basic_units.units.slow import SlowUnit
+from basic_units.utils.runs import runs_root
 
 
-def build(name: str, cfg: dict, n_obs: int):
-    if name == "M0":
-        return SlowUnit(n_obs, **cfg["slow"])
-    raise ValueError(f"unknown model {name!r}")
+class FastSlow:
+    """prediction = slow prediction + gate * fast read.
+
+    The fast unit stores the slow unit's error whenever that error is surprising. The slow unit
+    learns from its own error only, so adding the fast unit never changes it.
+    """
+
+    def __init__(self, slow, cfg: dict, n_obs: int):
+        f = cfg["fast"]
+        self.slow, self.kind, self.relative = slow, f["key"], f["threshold"] == "relative"
+        if self.kind not in ("hidden", "obs", "error") or f["threshold"] not in (
+            "fixed",
+            "relative",
+        ):
+            raise ValueError(f"unknown fast.key {f['key']!r} or fast.threshold {f['threshold']!r}")
+        self.theta = f["theta_write"]
+        self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
+        n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
+        self.fast = FastUnit(n_key, n_obs, f["capacity"], f["temp"], f["gamma"], f["s_min"])
+        self.gate = ReliabilityGate(n_obs, cfg["gate"]["rate"], cfg["gate"]["per_channel"])
+        self._usual = RunningMean(n_obs, f["usual_rate"])  # squared error of the slow unit
+        self.writes = 0
+        self._query: np.ndarray | None = None
+        self._logged: dict[str, list[float]] = {"gate": [], "surprise": []}
+
+    def step(self, obs: np.ndarray) -> np.ndarray:
+        error = np.zeros(len(obs))
+        if self._query is not None:
+            error = obs - self.slow_prediction
+            self._learn(error)
+        self.slow_prediction = self.slow.step(obs)
+        self._query = self._key(obs, error)
+        self._read = self.fast.read(self._query)
+        g = self.gate.value()
+        self._logged["gate"].append(g.mean())
+        return self.slow_prediction + g * self._read
+
+    def _learn(self, error: np.ndarray) -> None:
+        """The target of the last prediction has arrived; `error` is the slow unit's."""
+        self.gate.update(error, error - self._read)
+        self.fast.fade()
+        surprise = self._surprise(error)
+        if surprise > self.theta:
+            self.fast.write(self._query, error)
+            self.writes += 1
+        self._usual.update(error**2)
+        self._logged["surprise"].append(surprise)
+
+    def _scale(self) -> np.ndarray:
+        """The usual squared error per channel; 1 for channels with no record yet."""
+        usual = self._usual.value()
+        return np.where(usual > 0, usual, 1.0) + 1e-6
+
+    def _surprise(self, error: np.ndarray) -> float:
+        """Mean squared error, in raw units or relative to what is usual for each channel."""
+        return float(np.mean(error**2 / self._scale() if self.relative else error**2))
+
+    def _key(self, obs: np.ndarray, error: np.ndarray) -> np.ndarray:
+        """The context a memory is stored and looked up by (SPEC §9.3)."""
+        if self.kind == "hidden":
+            return np.tanh(np.asarray(self.slow.x))
+        self._recent.appendleft(obs if self.kind == "obs" else error / np.sqrt(self._scale()))
+        return np.concatenate(self._recent)
+
+    def stats(self) -> dict[str, float]:
+        out = {"fast/live": len(self.fast), "fast/writes": self.writes}
+        out |= {f"fast/{k}": float(np.mean(v)) for k, v in self._logged.items() if v}
+        self._logged = {k: [] for k in self._logged}
+        return out | (self.slow.stats() if hasattr(self.slow, "stats") else {})
+
+
+# ---------------------------------------------------------------- building
+
+
+class SlowReplay:
+    """A slow unit's recorded predictions and states. It never depends on the fast unit, so sweeps
+    over the fast unit can reuse one recording per seed instead of training it every time."""
+
+    def __init__(self, predictions: np.ndarray, states: np.ndarray):
+        self._rows = iter(zip(predictions, states, strict=True))
+        self.x = states[0]
+
+    def step(self, obs: np.ndarray) -> np.ndarray:
+        prediction, self.x = next(self._rows)
+        return prediction
+
+
+def _recorded(slow: SlowUnit, cfg: dict, obs: np.ndarray) -> SlowReplay:
+    """Replay `slow` on this exact stream, recording it first if that has not been done. The cache
+    key covers everything that decides the outcome: settings, stream, initial weights, code."""
+    digest = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode())
+    digest.update(obs.tobytes())
+    digest.update(b"".join(p.detach().numpy().tobytes() for p in slow.parameters()))
+    digest.update(Path(slow_module.__file__).read_bytes() + torch.__version__.encode())
+    path = runs_root().parent / "cache" / f"slow-{digest.hexdigest()[:16]}.npz"
+    if not path.exists():
+        rows = [(slow.step(o), slow.x.numpy().copy()) for o in obs]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{os.getpid()}.part.npz")
+        np.savez(
+            part, predictions=np.stack([p for p, _ in rows]), states=np.stack([x for _, x in rows])
+        )
+        part.rename(path)  # another process may have finished first; the contents are the same
+    with np.load(path) as f:
+        return SlowReplay(f["predictions"], f["states"])
+
+
+def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
+    """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
+    if name not in ("M0", "M1"):
+        raise ValueError(f"unknown model {name!r}")
+    slow = SlowUnit(n_obs, **cfg["slow"])
+    if cfg["cache_slow"] and obs is not None:
+        slow = _recorded(slow, cfg["slow"], obs)
+    return slow if name == "M0" else FastSlow(slow, cfg, n_obs)

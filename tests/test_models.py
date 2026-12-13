@@ -1,0 +1,126 @@
+"""Models assembled from units."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from basic_units import models
+from basic_units.run import online
+from basic_units.utils.config import load_config
+from basic_units.utils.repro import seed_everything
+
+BASE = Path(__file__).parents[1] / "configs" / "base.yaml"
+
+
+class FixedSlow:
+    """A slow unit that always predicts zero, so every residual is the observation itself."""
+
+    def __init__(self, n_obs, n_hidden=2):
+        self.n_obs, self.x = n_obs, np.zeros(n_hidden, np.float32)
+
+    def step(self, obs):
+        self.x = np.full_like(self.x, obs[0])
+        return np.zeros(self.n_obs, np.float32)
+
+
+def combined(n_obs=3, **fast):
+    cfg = load_config(BASE, ["model=M1", "slow.hidden=2"])
+    cfg["fast"].update(fast)
+    return models.FastSlow(FixedSlow(n_obs), cfg, n_obs)
+
+
+def test_writes_only_when_the_slow_error_is_above_the_threshold():
+    m = combined(threshold="fixed", theta_write=1.0)
+    m.step(np.float32([0, 0, 0]))
+    m.step(np.float32([1, 1, 0.9]))  # mean squared error 0.937: below
+    assert len(m.fast) == 0
+    m.step(np.float32([1, 1, 1.1]))  # 1.07: above
+    assert len(m.fast) == 1
+
+
+def test_the_value_written_is_the_residual_and_the_key_is_the_context_before_it():
+    m = combined(threshold="fixed", theta_write=0.5, key="obs", key_window=2)
+    a, b, c = np.eye(3, dtype=np.float32) * 2
+    for o in (a, b, c):
+        m.step(o)
+    assert np.allclose(m.fast.values[: len(m.fast)], [b, c])
+    assert np.allclose(m.fast.keys[: len(m.fast)], [np.r_[a, 0, 0, 0], np.r_[b, a]])  # newest first
+
+
+def test_relative_threshold_is_surprise_in_units_of_the_usual_error():
+    """A noisy channel must not drown a quiet one."""
+    m = combined(n_obs=2, threshold="relative", theta_write=5.0)
+    rng = np.random.default_rng(0)
+    for _ in range(3000):
+        m.step(np.float32([0.01 * rng.normal(), 10 * rng.normal()]))
+    before = m.writes
+    m.step(np.float32([0.2, 0.0]))  # tiny in raw terms, 20 sigma for this channel
+    assert m.writes == before + 1
+
+
+def test_surprise_compares_an_error_with_the_usual_before_it():
+    m = combined(n_obs=2, threshold="relative", theta_write=1e9)
+    m.step(np.float32([0, 0]))
+    m.step(np.float32([2, 3]))  # the first errors: squared 4 and 9 become the usual
+    m.step(np.float32([4, 3]))  # squared 16 and 9 -> (16/4 + 9/9) / 2
+    assert m._logged["surprise"][-1] == pytest.approx(2.5, rel=1e-4)
+
+
+def test_gate_opens_when_the_fast_read_keeps_being_right():
+    m = combined(threshold="fixed", theta_write=0.1, key="obs", key_window=1, temp=0.01)
+    for _ in range(100):  # alternating input: the slow unit predicts 0, the memory knows better
+        m.step(np.float32([2, 0, 0])), m.step(np.float32([0, 2, 0]))
+    assert m.gate.value()[:2].min() > 0.95
+
+
+def test_prediction_is_slow_plus_gate_times_read():
+    m = combined(threshold="fixed", theta_write=0.1, key="obs", key_window=1, gamma=1.0, temp=0.01)
+    a, b = np.float32([3, 0, 0]), np.float32([0, 1, 0])
+    m.step(a), m.step(b)  # stores a -> b
+    out = m.step(a)
+    assert np.allclose(out, m.gate.value() * b, atol=1e-5)
+
+
+def test_the_fast_unit_never_changes_what_the_slow_unit_learns():
+    cfg = load_config(BASE, ["slow.hidden=8"])
+    obs = np.random.default_rng(0).normal(size=(60, 4)).astype(np.float32)
+    seed_everything(0)
+    alone = online(models.build("M0", cfg, 4), obs)
+    seed_everything(0)
+    m = models.build("M1", cfg, 4)
+    online(m, obs)
+    assert np.array_equal(alone[-1], m.slow_prediction)
+
+
+def test_replaying_a_cached_slow_unit_changes_nothing(tmp_path, monkeypatch):
+    cfg = load_config(BASE, ["model=M1", "slow.hidden=8", "world.steps=300"])
+    from basic_units.world.generator import generate
+
+    stream = generate(cfg["world"], 0)
+    out = []
+    for cached in (False, True, True):  # live, then filling the cache, then reading it
+        seed_everything(0)
+        cfg["cache_slow"] = cached
+        out.append(online(models.build("M1", cfg, 27, stream.obs), stream.obs))
+    assert np.array_equal(out[0], out[1]) and np.array_equal(out[1], out[2])
+    assert len(list((tmp_path / "cache").glob("slow-*.npz"))) == 1
+
+
+def test_cache_is_not_shared_between_different_slow_units_or_streams(tmp_path):
+    cfg = load_config(BASE, ["slow.hidden=8", "cache_slow=true"])
+    for lr, shift in ((0.001, 0), (0.002, 0), (0.002, 1)):
+        cfg["slow"]["lr"] = lr
+        seed_everything(0)
+        models.build("M1", cfg, 4, np.ones((20, 4), np.float32) + shift)
+    assert len(list((tmp_path / "cache").glob("slow-*.npz"))) == 3
+
+
+@pytest.mark.parametrize("key", ["hidden", "obs", "error"])
+def test_every_key_type_runs(key):
+    cfg = load_config(BASE, ["slow.hidden=8", f"fast.key={key}"])
+    seed_everything(0)
+    obs = np.random.default_rng(0).normal(size=(50, 4)).astype(np.float32)
+    assert np.isfinite(online(models.build("M1", cfg, 4), obs)).all()

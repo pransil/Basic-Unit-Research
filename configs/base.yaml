@@ -4,13 +4,10 @@
 # Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
 # has decided them (docs/decisions/), so nothing can run on an undecided default. Values marked
 # PROVISIONAL were picked by experiment while the user was away, and await their decision:
-#   §9.3 memory key                           (M4)
 #   §9.4 credit counterfactual                (M5)
-#   §9.5 write threshold                      (M4)
-#   §9.6 device                               (M3, after a benchmark)
 
 seed: 0
-model: persistence      # persistence | linear_ar | oracle | M0 (SPEC §4.5)
+model: persistence      # persistence | linear_ar | oracle | M0 | M1 (SPEC §4.5)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -28,6 +25,23 @@ slow:                   # SPEC §4.1: the slow, leaky unit
   clip: 1.0             # gradient norm
   window: 8             # PROVISIONAL, §9.2: backprop reaches back this many steps
   every: 1              # PROVISIONAL, §9.2: one update per this many steps
+
+fast:                   # SPEC §4.2: the fast unit, a bank of one-shot memories
+  capacity: 256         # M_MAX
+  temp: 10.0            # of the softmax, in squared-distance units of the key
+  gamma: 0.999          # fixed decay per step: half-life 693 steps
+  s_min: 0.05           # a memory weaker than this is deleted
+  key: error            # PROVISIONAL, §9.3: hidden | obs | error (recent slow errors)
+  key_window: 4         # for obs and error: how many recent steps the key holds
+  threshold: relative   # PROVISIONAL, §9.5: fixed | relative (to each channel's usual error)
+  theta_write: 1.25     # write when the mean squared slow error is above this
+  usual_rate: 0.002     # averaging rate of "usual"
+
+gate:                   # SPEC §4.3: the reliability gate
+  rate: 0.01            # averaging rate of the running errors
+  per_channel: true     # one weight per output channel instead of one overall
+
+cache_slow: false       # reuse recorded slow-unit runs; the numbers are the same, only faster
 
 world:                  # SPEC §3
   steps: 50000          # one stream per seed (§3.3)
