@@ -145,6 +145,38 @@ def _score(group: list[Occurrence], e: dict, layer0: dict, split: dict | None = 
     return 1 - mine / ignoring if ignoring else np.nan
 
 
+# ---------------------------------------------------------------- lives of memories
+
+
+def memory_kinds(lives: list[tuple[int, int | None]], stream: Stream) -> list[str]:
+    """What each memory is about. One written at step t holds what followed step t - 1: a motif's
+    first step ("onset", which nothing predicts), a later step of a motif or its end (that motif's
+    name), or neither ("nothing")."""
+    out = []
+    for born, _ in lives:
+        if stream.motif[born - 1] != IDLE:
+            out.append(MOTIF_NAMES[stream.motif[born - 1]])
+        else:
+            out.append("onset" if stream.motif[born] != IDLE else "nothing")
+    return out
+
+
+def memory_summary(lives: list[tuple[int, int | None]], stream: Stream) -> dict[str, float]:
+    """Per kind: how many were written, their mean life in steps (a survivor's life counts up to the
+    end of the stream), and how many are still there."""
+    end, out = len(stream.obs), {}
+    kinds = memory_kinds(lives, stream)
+    for kind in (*MOTIF_NAMES, "onset", "nothing"):
+        mine = [life for life, k in zip(lives, kinds, strict=True) if k == kind]
+        if mine:
+            out[f"memory/{kind}/written"] = len(mine)
+            out[f"memory/{kind}/mean_life"] = float(
+                np.mean([(end if lost is None else lost) - born for born, lost in mine])
+            )
+            out[f"memory/{kind}/alive"] = sum(lost is None for _, lost in mine)
+    return out
+
+
 # ---------------------------------------------------------------- baselines
 
 

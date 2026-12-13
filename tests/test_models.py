@@ -29,7 +29,7 @@ class FixedSlow:
 def combined(n_obs=3, **fast):
     cfg = load_config(BASE, ["model=M1", "slow.hidden=2"])
     cfg["fast"].update(fast)
-    return models.FastSlow(FixedSlow(n_obs), cfg, n_obs)
+    return models.FastSlow(FixedSlow(n_obs), cfg, n_obs, decay="fixed")
 
 
 def test_writes_only_when_the_slow_error_is_above_the_threshold():
@@ -124,3 +124,26 @@ def test_every_key_type_runs(key):
     seed_everything(0)
     obs = np.random.default_rng(0).normal(size=(50, 4)).astype(np.float32)
     assert np.isfinite(online(models.build("M1", cfg, 4), obs)).all()
+
+
+def test_m2_credits_each_memory_with_the_error_it_saved():
+    """Check the model's credit against running the whole prediction again without the memory."""
+    cfg = load_config(BASE, ["fast.beta=0", "fast.min_share=0", "fast.theta_write=0.5"])
+    m = models.FastSlow(FixedSlow(3), cfg, 3, decay="credit")
+    rng = np.random.default_rng(0)
+    for _ in range(30):
+        m.step(rng.normal(size=3).astype(np.float32))
+    g, target, scale = m.gate.value(), rng.normal(size=3).astype(np.float32), m._scale()
+    n, reads = len(m.fast), m.fast.leave_one_out()
+    with_all = ((target - g * m._read) ** 2 / scale).sum()
+    expected = [((target - g * r) ** 2 / scale).sum() - with_all for r in reads]
+    seen = []
+    m.fast.assign_credit = lambda gain: seen.append(gain)
+    m.step(target)
+    assert len(seen[0]) == n and np.allclose(seen[0], expected)
+
+
+def test_m1_and_m2_differ_only_in_decay():
+    cfg = load_config(BASE, ["slow.hidden=8"])
+    assert models.build("M1", cfg, 4).fast.decay == "fixed"
+    assert models.build("M2", cfg, 4).fast.decay == "credit"

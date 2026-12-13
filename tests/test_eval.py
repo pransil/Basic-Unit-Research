@@ -139,6 +139,29 @@ def test_late_scores_cover_only_the_second_half():
     assert scores["motif/kick"] < 0 and scores["late/motif/kick"] == 1
 
 
+# ---------------------------------------------------------------- lives of memories
+
+
+def test_memories_are_sorted_by_what_was_happening_when_they_were_written():
+    s = hand_stream(
+        [IDLE, IDLE, BLINK, BLINK, IDLE, KICK, KICK, IDLE], [-1, -1, 0, 1, -1, 0, 1, -1]
+    )
+    lives = [(1, 4), (2, 5), (3, 9), (4, None), (5, 6), (6, 7)]
+    kinds = ev.memory_kinds(lives, s)
+    # step 4 ends the blink, so a memory written there is still about the blink
+    assert kinds == ["nothing", "onset", "blink", "blink", "onset", "kick"]
+
+
+def test_lifetimes_count_a_surviving_memory_up_to_the_end():
+    s = hand_stream(
+        [IDLE, BLINK, BLINK, BLINK, IDLE, IDLE, IDLE, IDLE], [-1, 0, 1, 2, -1, -1, -1, -1]
+    )
+    out = ev.memory_summary([(2, 4), (3, None), (6, 7)], s)
+    assert out["memory/blink/written"] == 2 and out["memory/blink/mean_life"] == (2 + 5) / 2
+    assert out["memory/blink/alive"] == 1
+    assert out["memory/nothing/written"] == 1 and out["memory/nothing/alive"] == 0
+
+
 # ---------------------------------------------------------------- baselines
 
 

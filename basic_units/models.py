@@ -29,7 +29,7 @@ class FastSlow:
     learns from its own error only, so adding the fast unit never changes it.
     """
 
-    def __init__(self, slow, cfg: dict, n_obs: int):
+    def __init__(self, slow, cfg: dict, n_obs: int, decay: str):
         f = cfg["fast"]
         self.slow, self.kind, self.relative = slow, f["key"], f["threshold"] == "relative"
         if self.kind not in ("hidden", "obs", "error") or f["threshold"] not in (
@@ -40,7 +40,8 @@ class FastSlow:
         self.theta = f["theta_write"]
         self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
         n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
-        self.fast = FastUnit(n_key, n_obs, f["capacity"], f["temp"], f["gamma"], f["s_min"])
+        bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share")
+        self.fast = FastUnit(n_key, n_obs, decay=decay, **{k: f[k] for k in bank})
         self.gate = ReliabilityGate(n_obs, cfg["gate"]["rate"], cfg["gate"]["per_channel"])
         self._usual = RunningMean(n_obs, f["usual_rate"])  # squared error of the slow unit
         self.writes = 0
@@ -61,6 +62,8 @@ class FastSlow:
 
     def _learn(self, error: np.ndarray) -> None:
         """The target of the last prediction has arrived; `error` is the slow unit's."""
+        if self.fast.decay == "credit" and len(self.fast):
+            self.fast.assign_credit(self._gains(error))
         self.gate.update(error, error - self._read)
         self.fast.fade()
         surprise = self._surprise(error)
@@ -69,6 +72,14 @@ class FastSlow:
             self.writes += 1
         self._usual.update(error**2)
         self._logged["surprise"].append(surprise)
+
+    def _gains(self, error: np.ndarray) -> np.ndarray:
+        """How much worse the last prediction would have been without each memory. Errors are
+        squared, divided by what is usual for their channel, and summed, so 1 is one channel's
+        ordinary error. That puts credit on the scale its decay formula needs (softplus)."""
+        g, scale = self.gate.value(), self._scale()
+        without = ((error - g * self.fast.leave_one_out()) ** 2 / scale).sum(1)
+        return without - ((error - g * self._read) ** 2 / scale).sum()
 
     def _scale(self) -> np.ndarray:
         """The usual squared error per channel; 1 for channels with no record yet."""
@@ -131,9 +142,10 @@ def _recorded(slow: SlowUnit, cfg: dict, obs: np.ndarray) -> SlowReplay:
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
-    if name not in ("M0", "M1"):
+    decay = {"M0": None, "M1": "fixed", "M2": "credit"}
+    if name not in decay:
         raise ValueError(f"unknown model {name!r}")
     slow = SlowUnit(n_obs, **cfg["slow"])
     if cfg["cache_slow"] and obs is not None:
         slow = _recorded(slow, cfg["slow"], obs)
-    return slow if name == "M0" else FastSlow(slow, cfg, n_obs)
+    return slow if name == "M0" else FastSlow(slow, cfg, n_obs, decay[name])
