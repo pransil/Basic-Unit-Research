@@ -11,9 +11,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from basic_units.world.extra import NAMES as EXTRA
+from basic_units.world.extra import NAMES
 from basic_units.world.generator import Stream
 from basic_units.world.motifs import BLINK, IDLE, KICK, MOTIF_NAMES, ONE_OFF, PULSE
+from basic_units.world.shift import SHIFTING
+
+EXTRA = (*NAMES, *SHIFTING)  # the signals are left out: nothing about them can be predicted
 
 # the error columns on which each motif shows
 CHANNELS = {BLINK: ["lamp0"], KICK: ["retina"], PULSE: ["lamp1"], ONE_OFF: ["lamp0", "lamp1"]}

@@ -1,0 +1,11 @@
+# The world of levels.yaml plus channels whose balance between sequence and chance changes, at random
+# times, with a signal at the change, or with a signal some time before it
+# (experiments/2026-12-13-combined.md).
+base: levels.yaml
+world:
+  extra:
+    shift: {hold: 300, shares: [0.05, 0.95], lag: 40, lag_spread: 0.1}
+precision:
+  power: 0
+levels:
+  use: [persistence, mean, linear, full]

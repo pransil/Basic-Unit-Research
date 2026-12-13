@@ -1,0 +1,150 @@
+"""Trust in tools that can move within a few steps, learned as a chain of hidden states.
+
+The idea: at any moment one tool is the right one for a channel, and now and then that changes. Each
+tool has a usual error for the times when it is right. So a single step says a lot: an error five
+times the usual is strong evidence that this is no longer the right tool, and a run of small errors
+by another shows which one is. Averages over the last hundred steps cannot move that fast.
+
+Nothing here is given in advance. The usual errors, how often each tool stops being the right one,
+and which tool then follows are all learned along the way, each step counting for a tool as much as
+it was trusted (online expectation-maximisation for a hidden Markov model).
+"""
+
+from __future__ import annotations
+
+from math import lgamma, log
+
+import numpy as np
+
+from basic_units.heralds import Heralds
+from basic_units.levels import FLOOR, LearnedControl
+
+
+class OwnHistory:
+    """Predicts every channel from its own last `order` values: the tool for a sequential pattern.
+    Recursive least squares, one small model per channel.
+
+    `focus` says how much to learn from the coming target, per channel: 1 = fully, 0 = not at all.
+    A tool that only learns where it is trusted becomes good at its own job, instead of settling for
+    a compromise between that and what other tools are for."""
+
+    def __init__(self, n_obs: int, order: int, ridge: float):
+        n = order + 1
+        self._p = np.tile(np.eye(n) / ridge, (n_obs, 1, 1))
+        self._w, self._x = np.zeros((n_obs, n)), np.zeros((n_obs, n))
+        self._x[:, -1] = 1  # constant
+        self._started, self.focus = False, np.ones(n_obs)
+        self.cost = 4 * n_obs * n * n
+
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        target = obs if target is None else target
+        x = self._x
+        if self._started:
+            px = np.einsum("cij,cj->ci", self._p, x)
+            gain = (self.focus / (1 + self.focus * (x * px).sum(1)))[:, None] * px
+            self._w += gain * (target - (x * self._w).sum(1))[:, None]
+            self._p -= gain[:, :, None] * px[:, None, :]
+        x[:, 1:-1] = x[:, :-2].copy()
+        x[:, 0], self._started = obs, True
+        return (x * self._w).sum(1)
+
+
+class TrustControl:
+    """One chain per channel, with the tools as its states.
+
+    memory   steps over which a tool's usual error is learned, counting only the steps it was trusted
+    hold     first guess of how many steps a tool stays the right one
+    tails    how little an outlier may say: degrees of freedom of Student's t. 2 = very little, 100
+             = almost a normal distribution, where it is proof. Every tool uses the one that has fitted
+             its own errors best, per channel
+    gate     optional LearnedControl: a small network that can shift the trust by context
+    heralds  optional: finds flashes that announce a change (heralds.py)
+    """
+
+    def __init__(
+        self,
+        n_tools: int,
+        n_obs: int,
+        memory: float,
+        hold: float,
+        tails: list[float],
+        gate: LearnedControl | None = None,
+        heralds: Heralds | None = None,
+    ):
+        shape = (n_tools, n_obs)
+        self.memory, self.hold, self.gate, self.heralds = memory, hold, gate, heralds
+        self._tails = np.array(tails, float)[:, None, None]
+        self.on = np.ones(n_tools, dtype=bool)
+        self.trust = np.full(shape, 1 / n_tools)  # in hindsight: after the last error was seen
+        self._ahead = self.trust.copy()  # for the next step, before its error is seen
+        self._square = np.zeros((len(tails), *shape))  # tail, tool, channel
+        self._fit, self._count = np.zeros_like(self._square), np.zeros(shape)
+        self._scale = np.ones(n_obs)
+        self._norm = np.array(  # makes the tails comparable: each density adds up to 1
+            [lgamma((v + 1) / 2) - lgamma(v / 2) - log(v) / 2 for v in tails]
+        )[:, None, None]
+        self._moves = np.zeros((n_tools, n_tools, n_obs))  # from, to: how often it happened
+        self._time = np.zeros(shape)  # steps spent with each tool
+
+    def _sizes(self) -> np.ndarray:
+        """Usual squared error per tail, tool and channel. The first guess, the usual error of the
+        whole prediction, counts as two steps."""
+        return (self._square + 2 * self._scale) / (self._count + 2) + FLOOR
+
+    @property
+    def usual(self) -> np.ndarray:
+        """Usual squared error of each tool while it is the right one, outliers counted for less."""
+        return self._best(self._sizes())
+
+    def _best(self, values: np.ndarray) -> np.ndarray:
+        return np.take_along_axis(values, self._fit.argmax(0)[None], axis=0)[0]
+
+    def leaves(self) -> np.ndarray:
+        """Chance per step that a tool stops being the right one. The first guess counts as one
+        change."""
+        usual = (self._moves.sum(1) + 1) / (self._time + self.hold)
+        return usual if self.heralds is None else self.heralds.leaves(usual)
+
+    def _follows(self) -> np.ndarray:
+        """From, to: which tool comes next when one stops being right. Zero on the diagonal."""
+        n = len(self.on)
+        to = (self._moves + 1 / n) * (1 - np.eye(n))[:, :, None] * self.on[None, :, None]
+        return to / np.maximum(to.sum(1, keepdims=True), 1e-300)
+
+    def _joint(self) -> np.ndarray:
+        """From, to: the chance of every pair for the last step and the next one."""
+        leave = self.leaves() if len(self.on) > 1 else np.zeros_like(self.trust)
+        stay = np.eye(len(self.on))[:, :, None] * (self.trust * (1 - leave))[:, None]
+        return stay + (self.trust * leave)[:, None] * self._follows()
+
+    def observe(self, parts, target, without, errors, scale) -> None:
+        """The errors that every tool made on its own, tool by channel, have come in."""
+        if self.gate is not None:
+            self.gate.learn(parts, target, scale)
+        self._scale, square, tails = np.asarray(scale, float), errors**2, self._tails
+        sizes = self._sizes()
+        every = -(tails + 1) / 2 * np.log1p(square / (tails * sizes)) - np.log(sizes) / 2
+        every += self._norm
+        fits = self._best(every)
+        joint = self._joint() * np.exp(fits - fits.max(0))[None]
+        joint /= joint.sum((0, 1))
+        self.trust = joint.sum(0)
+        stays = np.eye(len(self.on), dtype=bool)
+        self._moves += np.where(stays[:, :, None], 0, joint)
+        self._time += joint.sum(1)
+        fade = 1 - self.trust / self.memory  # only as fast as new evidence comes in
+        less = (tails + 1) / (tails + square / sizes)  # an outlier counts for less
+        self._square = self._square * fade + self.trust * less * square
+        self._fit = self._fit * fade + self.trust * every
+        if self.heralds is not None:
+            self.heralds.observe(target, self.trust, fits)
+        self._count = self._count * fade + self.trust
+
+    def value(self, features: np.ndarray | None) -> np.ndarray:
+        self.trust = self.trust * self.on[:, None]
+        self.trust /= self.trust.sum(0)
+        self._ahead = self._joint().sum(0)
+        if self.gate is None:
+            return self._ahead
+        self.gate.on = self.on
+        return self.gate.value(features, np.log(self._ahead + 1e-9))

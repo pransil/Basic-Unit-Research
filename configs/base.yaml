@@ -68,6 +68,11 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
   margin: 0.05          # greedy: smallest fall in log error worth a change
   memory: 1000          # greedy: averaging time of the errors it compares, in steps
   importance: null      # greedy: one number per channel; divides the price. null = all equal
+  trust:                # combined (trust.py)
+    memory: 500         # steps over which a level's usual error is learned, while it is trusted
+    hold: 50            # first guess of how many steps a level stays the right one
+    tails: [2, 5, 100]  # how little an outlier may say (degrees of freedom); the best is learned
+    heralds: null       # {proof: 10, loud: 4}: find flashes that announce a change (heralds.py)
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
 
@@ -87,6 +92,8 @@ world:                  # SPEC §3
     drift: null         # slope per step
     echo: null          # true = on
     regime: null        # mean steps per regime
+    shift: null         # part sequence, part chance, in changing shares (world/shift.py):
+                        # {hold: 300, shares: [0.05, 0.95], lag: 40, lag_spread: 0.1}
   motifs:               # §9.1, decided: docs/decisions/2026-12-12-motif-set.md
                         # mean_gap = mean steps from onset to onset; null = motif off
                         # start = first step at which the motif may begin

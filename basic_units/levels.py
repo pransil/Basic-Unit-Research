@@ -112,8 +112,11 @@ class LearnedControl(nn.Module):
         self.on = np.ones(n_levels, dtype=bool)
         self._optimiser = torch.optim.Adam(self.parameters(), lr=lr)
 
-    def value(self, features: np.ndarray) -> np.ndarray:
+    def value(self, features: np.ndarray, prior: np.ndarray | None = None) -> np.ndarray:
+        """`prior`: log weights that the network starts from and corrects. None = all equal."""
         logits = self.net(torch.tensor(features, dtype=torch.float32)).view(self.shape)
+        if prior is not None:
+            logits = logits + torch.tensor(prior, dtype=torch.float32)
         logits = logits.masked_fill(torch.tensor(~self.on)[:, None], -torch.inf)
         self._w = logits.softmax(0) if self.structure == "mixture" else logits.sigmoid()
         return self._w.detach().numpy().astype(np.float64)
@@ -253,6 +256,9 @@ class Levels:
             self._usual.update(final**2)
             self.control.observe(self.parts, obs, without, self._errors, self._usual.value() + 1e-4)
             targets = without
+            for k, level in enumerate(self.levels):
+                if hasattr(level, "focus") and hasattr(self.control, "trust"):
+                    level.focus = self.control.trust[k]
         self.parts = np.stack(
             [
                 level.step(obs, target) if on else np.zeros(len(obs))

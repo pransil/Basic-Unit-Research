@@ -9,6 +9,7 @@ M3   the same as M2, but the gate is learned
 mix, stack                   levels of rising complexity, combined by their track record (levels.py)
 mix_learned, stack_learned   the same, with the weights set by a small network
 greedy, greedy_learned       levels added one at a time, each where it helps most (levels.py)
+combined, combined_learned   a mixture whose trust in each level can move in a few steps (trust.py)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import numpy as np
 import torch
 
 from basic_units import eval as ev
+from basic_units.heralds import Heralds
 from basic_units.levels import (
     GreedyControl,
     LearnedControl,
@@ -30,6 +32,7 @@ from basic_units.levels import (
     RecordControl,
     RunningAverage,
 )
+from basic_units.trust import OwnHistory, TrustControl
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
 from basic_units.units.fast import FastUnit
@@ -217,6 +220,7 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
     make = {
         "persistence": ev.Persistence,
         "mean": lambda: RunningAverage(n_obs, c["mean_rate"]),
+        "sequence": lambda: OwnHistory(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
         "linear": lambda: ev.LinearAR(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
         "small": lambda: _slow(cfg, n_obs, hidden=c["small_hidden"]),
         "full": lambda: _slow(cfg, n_obs),
@@ -226,13 +230,19 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
     # the full unit is made first, so its random start does not depend on the other levels
     made = {level: make[level]() for level in sorted(c["use"], key=lambda level: level != "full")}
     levels = [made[level] for level in c["use"]]
-    structure, n = name.removesuffix("_learned").replace("mix", "mixture"), len(levels)
+    kind, n = name.removesuffix("_learned"), len(levels)
+    structure = {"mix": "mixture", "combined": "mixture"}.get(kind, kind)
     costs, control = [level.cost for level in levels], None
     if name.endswith("_learned"):
         state = cfg["slow"]["hidden"] if "full" in c["use"] else c["small_hidden"]
         state = state if {"full", "small"} & set(c["use"]) else 0
         control = LearnedControl(n, n_obs, state + n * n_obs, structure, c["hidden"], c["lr"])
-    if structure == "greedy":
+    if kind == "combined":
+        trust = dict(c["trust"])
+        signs = trust.pop("heralds")
+        heralds = Heralds(n, n_obs, **signs) if signs else None
+        control = TrustControl(n, n_obs, **trust, gate=control, heralds=heralds)
+    elif structure == "greedy":
         settings = {k: c[k] for k in ("check", "margin", "memory", "lam", "importance")}
         control = GreedyControl(n, n_obs, costs, **settings, gate=control)
     elif control is None:
@@ -242,7 +252,7 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
-    if name.removesuffix("_learned") in ("mix", "stack", "greedy"):
+    if name.removesuffix("_learned") in ("mix", "stack", "greedy", "combined"):
         levels, gate = _build_levels(name, cfg, n_obs), cfg["levels"]["fast"]
         return levels if gate is None else FastSlow(levels, cfg, n_obs, "credit", gate)
     kinds = {"M0": None, "M1": ("fixed", "reliability"), "M2": ("credit", "reliability")}
