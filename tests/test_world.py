@@ -305,3 +305,32 @@ def test_layer0_prediction_knows_the_ball_but_no_motif(streams):
 def test_a_world_that_cannot_work_is_refused(changes, message):
     with pytest.raises(ValueError, match=message):
         generate(world(steps=100, **changes), seed=0)
+
+
+# ---------------------------------------------------------------- motifs that arrive late
+
+
+def test_a_late_motif_never_starts_early_and_then_keeps_its_rate():
+    s = generate(world(motifs__kick__start=20000), 0)
+    kicks = onsets(s, KICK)
+    assert kicks.min() >= 20000 and kicks.min() < 22000
+    assert np.diff(kicks).mean() == pytest.approx(150, rel=0.2)
+    assert onsets(s, BLINK).min() < 1000  # the others do not wait
+
+
+def test_the_oracle_expects_a_late_motif_from_its_first_possible_step_on():
+    s = generate(world(motifs__pulse__start=300, steps=600, motifs__one_off__window=None), 0)
+    idle = s.motif == IDLE
+    expected = s.oracle[:, PULSE_LAMP]  # row t is about step t + 1
+    assert (expected[:299][idle[:299]] == 0).all() and (expected[299:][idle[299:]] > 0).all()
+
+
+def test_start_at_zero_is_the_same_as_always():
+    late, always = (generate(world(steps=2000, motifs__kick__start=x), 3) for x in (0, 1))
+    assert np.array_equal(late.obs, always.obs)  # no state can begin at step 0 anyway
+
+
+@pytest.mark.parametrize("start", [-1, 2.5, None])
+def test_a_start_that_is_not_a_step_is_refused(start):
+    with pytest.raises(ValueError, match="start"):
+        generate(world(steps=50, motifs__kick__start=start), 0)

@@ -257,3 +257,38 @@ def test_m3_is_m2_with_a_learned_gate():
     m = models.build("M3", cfg, 4)
     assert m.fast.decay == "credit" and type(m.gate).__name__ == "LearnedGate"
     assert type(models.build("M2", cfg, 4).gate).__name__ == "ReliabilityGate"
+
+
+# ---------------------------------------------------------------- sparse surprise keys
+
+
+def sparse(**fast):
+    settings = {"threshold": "relative", "theta_write": 0.1, "key": "error", "key_window": 2}
+    m = combined(**{**settings, "key_cut": 3.0, "temp": 1.0, **fast})
+    m.slow.variance = np.array([1.0, 1.0, 0.25])
+    return m
+
+
+def test_a_sparse_key_keeps_only_what_sticks_out_of_each_error():
+    m = sparse()
+    m.step(np.float32([0, 0, 0])), m.step(np.float32([5, -4, 2])), m.step(np.float32([1, 0, -3]))
+    assert np.allclose(m._query, [0, 0, -3, 2, -1, 1], atol=1e-4)  # newest first, in sigmas - 3
+
+
+def test_nothing_is_written_or_read_when_the_context_held_no_surprise():
+    m = sparse()
+    a, quiet, b = np.float32([9, 0, 0]), np.float32([1, 1, 0]), np.float32([0, 9, 0])
+    m.step(quiet), m.step(quiet)
+    m.step(a)  # surprising, but nothing led up to it
+    assert m.writes == 0
+    m.step(b)  # a led up to this one
+    assert m.writes == 1
+    for _ in range(3):
+        out = m.step(quiet)
+    assert np.allclose(out, 0) and m.fast.share.sum() == 0  # silent, though it has memories
+    assert m.step(a)[1] > 1  # and it speaks up when the surprise returns
+
+
+def test_a_cut_needs_the_error_key():
+    with pytest.raises(ValueError, match="key_cut"):
+        combined(key="obs", key_cut=1.0)

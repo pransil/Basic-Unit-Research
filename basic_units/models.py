@@ -44,7 +44,9 @@ class FastSlow:
             raise ValueError(f"unknown fast.key {f['key']!r} or fast.threshold {f['threshold']!r}")
         if f["credit"] not in ("exact", "first_order"):
             raise ValueError(f"unknown fast.credit {f['credit']!r}")
-        self.theta, self.credit = f["theta_write"], f["credit"]
+        if f["key_cut"] and self.kind != "error":
+            raise ValueError("fast.key_cut needs fast.key=error")
+        self.theta, self.credit, self.cut = f["theta_write"], f["credit"], f["key_cut"]
         self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
         n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
         bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share", "silence")
@@ -57,18 +59,20 @@ class FastSlow:
             self.gate = ReliabilityGate(n_obs, g["rate"], g["per_channel"])
         self._usual = RunningMean(n_obs, f["usual_rate"])  # squared error of the slow unit
         self.writes = 0
-        self._query: np.ndarray | None = None
+        self._query: np.ndarray | None = None  # None when the context holds nothing to go by
+        self._started = False
         self._logged: dict[str, list[float]] = {"gate": [], "surprise": []}
 
     def step(self, obs: np.ndarray) -> np.ndarray:
         error = fast_error = np.zeros(len(obs))
-        if self._query is not None:
+        if self._started:
             error = obs - self.slow_prediction
             fast_error = error - self._read
             self._learn(error, fast_error)
         self.slow_prediction = self.slow.step(obs)
         self._query = self._key(obs, error)
-        self._read = self.fast.read(self._query)
+        self._started = True
+        self._read = self.fast.stay_silent() if self._query is None else self.fast.read(self._query)
         self._g = self.gate.value(self._features(error, fast_error))
         self._logged["gate"].append(self._g.mean())
         return self.slow_prediction + self._g * self._read
@@ -87,7 +91,7 @@ class FastSlow:
         self.gate.update(error, fast_error, self._scale())
         self.fast.fade()
         surprise = self._surprise(error)
-        if surprise > self.theta:
+        if surprise > self.theta and self._query is not None:
             self.fast.write(self._query, error)
             self.writes += 1
         self._usual.update(error**2)
@@ -119,12 +123,23 @@ class FastSlow:
         """Mean squared error, in raw units or relative to what is usual for each channel."""
         return float(np.mean(error**2 / self._scale() if self.relative else error**2))
 
-    def _key(self, obs: np.ndarray, error: np.ndarray) -> np.ndarray:
-        """The context a memory is stored and looked up by (SPEC §9.3)."""
+    def _key(self, obs: np.ndarray, error: np.ndarray) -> np.ndarray | None:
+        """The context a memory is stored and looked up by (SPEC §9.3).
+
+        With `key_cut`, an error key keeps only the part of each error beyond that many times its
+        usual size. If nothing is left, nothing led up to this moment: the key is None, and the bank
+        neither stores nor recalls. Otherwise events that come out of nowhere would be filed under
+        "nothing happened" and recalled all the time.
+        """
         if self.kind == "hidden":
             return np.tanh(np.asarray(self.slow.x))
-        self._recent.appendleft(obs if self.kind == "obs" else error / np.sqrt(self._scale()))
-        return np.concatenate(self._recent)
+        if self.kind == "obs":
+            self._recent.appendleft(obs)
+            return np.concatenate(self._recent)
+        sigmas = error / np.sqrt(self._scale())
+        self._recent.appendleft(np.sign(sigmas) * np.maximum(np.abs(sigmas) - self.cut, 0))
+        key = np.concatenate(self._recent)
+        return key if key.any() or not self.cut else None
 
     def stats(self) -> dict[str, float]:
         out = {"fast/live": len(self.fast), "fast/writes": self.writes}

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 
 import numpy as np
 
-from basic_units.world.motifs import IDLE, Rules, State
+from basic_units.world.motifs import IDLE, MOTIF_NAMES, ONE_OFF, Rules, State
 from basic_units.world.oracle import expected_next
 
 
@@ -41,8 +44,26 @@ def _pick(options: tuple[tuple[float, State], ...], draw: float) -> State:
     return options[-1][1]  # rounding left a sliver past the end
 
 
-def _walk(rules: Rules, steps: int, window: list | None, rng: np.random.Generator) -> list[State]:
+def _rules_over_time(cfg: dict) -> Callable[[int], Rules]:
+    """The rules that decide the state at step t: motifs are off until their `start`."""
+    starts = {name: cfg["motifs"][name]["start"] for name in MOTIF_NAMES[:ONE_OFF]}
+    if not all(isinstance(s, int) and s >= 0 for s in starts.values()):
+        raise ValueError(f"start: must be a step, 0 or later, got {starts}")
+    phases = []
+    for begin in sorted({0, *starts.values()}, reverse=True):
+        now = copy.deepcopy(cfg)
+        for name, start in starts.items():
+            if start > begin:
+                now["motifs"][name]["mean_gap"] = None
+        phases.append((begin, Rules(now)))
+    return lambda t: next(rules for begin, rules in phases if t >= begin)
+
+
+def _walk(
+    rules_at: Callable[[int], Rules], steps: int, window: list | None, rng: np.random.Generator
+) -> list[State]:
     """The sequence of states. `window` is when the one-off may start, as shares of the stream."""
+    rules = rules_at(0)
     state = rules.orbit[rng.integers(len(rules.orbit))]
     due = None if window is None else rng.uniform(*window) * steps
     draws = rng.random(steps)
@@ -51,7 +72,7 @@ def _walk(rules: Rules, steps: int, window: list | None, rng: np.random.Generato
         if due is not None and t >= due and state.motif == IDLE:
             state, due = rules.start_one_off(state), None
         else:
-            state = _pick(rules.next_states(state), draws[t])
+            state = _pick(rules_at(t).next_states(state), draws[t])
         states.append(state)
     return states
 
@@ -59,11 +80,12 @@ def _walk(rules: Rules, steps: int, window: list | None, rng: np.random.Generato
 def generate(cfg: dict, seed: int) -> Stream:
     """The stream for a `world` config and a seed. Events and noise have separate random streams, so
     changing the noise channels leaves the events as they were."""
-    rules = Rules(cfg)
+    rules_at = _rules_over_time(cfg)
+    rules = rules_at(0)  # for everything that does not depend on how often motifs start
     events, noise = np.random.default_rng(seed).spawn(2)
-    states = _walk(rules, cfg["steps"], cfg["motifs"]["one_off"]["window"], events)
+    states = _walk(rules_at, cfg["steps"], cfg["motifs"]["one_off"]["window"], events)
 
-    predictions = {state: expected_next(rules, state) for state in set(states)}
+    foresee = cache(expected_next)
     signal = np.stack([rules.render(state) for state in states])
     no_motifs = np.stack([rules.render(rules.roll_on(state)) for state in states])
     static = noise.normal(0, cfg["noise_std"], (len(states), rules.n_noise))
@@ -71,7 +93,9 @@ def generate(cfg: dict, seed: int) -> Stream:
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
     return Stream(
         obs=np.concatenate([signal, static], axis=1).astype(np.float32),
-        oracle=np.stack([predictions[state] for state in states]).astype(np.float32),
+        oracle=np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)]).astype(
+            np.float32
+        ),
         layer0=np.concatenate([no_motifs, np.zeros_like(static)], axis=1).astype(np.float32),
         **{name: truth[:, i] for i, name in enumerate(State._fields)},
         groups={
