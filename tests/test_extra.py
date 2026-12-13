@@ -10,11 +10,11 @@ import pytest
 
 from basic_units import eval as ev
 from basic_units.utils.config import load_config
-from basic_units.world.extra import LINEAR, MEAN, NONLINEAR, PERSISTENCE
+from basic_units.world.extra import CONTEXT, LINEAR, MEAN, PERSISTENCE
 from basic_units.world.generator import generate
 
 WORLD = load_config(Path(__file__).parents[1] / "configs" / "base.yaml")["world"]
-ALL = {"steady": 2000, "drift": 0.002, "chaos": 3.99, "regime": 5000}
+ALL = {"steady": 2000, "drift": 0.002, "echo": True, "regime": 5000}
 
 
 def world(steps=3000, **extra):
@@ -43,8 +43,8 @@ def test_the_same_seed_gives_the_same_extra_channels():
 
 
 def test_turning_one_extra_channel_off_leaves_the_others_as_they_were():
-    both, one = generate(world(steady=200, chaos=3.99), 0), generate(world(chaos=3.99), 0)
-    assert np.array_equal(channel(both, "chaos"), channel(one, "chaos"))
+    both, one = generate(world(steady=200, echo=True), 0), generate(world(echo=True), 0)
+    assert np.array_equal(channel(both, "echo"), channel(one, "echo"))
 
 
 def test_steady_holds_for_about_the_mean_hold():
@@ -60,22 +60,39 @@ def test_drift_moves_at_its_slope_within_bounds():
     assert np.median(np.abs(smooth[200:] - smooth[:-200])) == pytest.approx(0.4, rel=0.15)
 
 
-def test_chaos_follows_its_rule_but_a_linear_model_of_8_steps_explains_little():
-    x = channel(generate(world(20000, chaos=3.99), 0), "chaos").astype(float)
-    assert np.allclose(x[1:], 3.99 * x[:-1] * (1 - x[:-1]), atol=1e-5)
-    lags = np.stack([x[7 - i : len(x) - 1 - i] for i in range(8)] + [np.ones(len(x) - 8)], axis=1)
+def test_echo_repeats_a_noise_channel_with_the_sign_set_by_the_context_lamp():
+    stream = generate(world(20000, echo=True), 0)
+    x, noise = channel(stream, "echo"), stream.obs[:, stream.groups["noise"].start]
+    sign = np.where(stream.context == 1, 1, -1)
+    assert np.allclose(x[1:], (noise * sign)[:-1])
+
+
+def test_a_linear_model_of_8_steps_explains_little_of_echo():
+    stream = generate(world(50000, echo=True), 0)
+    x = channel(stream, "echo").astype(float)
+    lags = np.concatenate([stream.obs[7 - i : len(x) - 1 - i] for i in range(8)], axis=1)
+    lags = np.concatenate([lags, np.ones((len(lags), 1))], axis=1)
     left = x[8:] - lags @ np.linalg.lstsq(lags, x[8:], rcond=None)[0]
     assert left.var() > 0.9 * x.var()
 
 
-def test_regime_alternates_between_holding_and_chaos():
+def test_regime_alternates_between_holding_and_echo():
     stream = generate(world(30000, regime=5000), 0)
     x, needed = channel(stream, "regime"), stream.needed["regime"]
-    still = np.diff(x) == 0
-    assert still[needed[:-1] == PERSISTENCE].mean() > 0.999
-    assert still[needed[:-1] == NONLINEAR].mean() < 0.01
+    noise = stream.obs[:, stream.groups["noise"].start + 1]
+    still, sign = np.diff(x) == 0, np.where(stream.context == 1, 1, -1)
+    holds, busy = needed[:-1] == PERSISTENCE, needed[:-1] == CONTEXT
+    assert still[holds].all()
+    assert np.allclose(x[1:][busy], (noise * sign)[:-1][busy])
     lengths = np.diff(np.flatnonzero(np.diff(needed)))
     assert ((lengths >= 4000) & (lengths <= 6000)).all() and len(lengths) >= 3
+
+
+def test_echo_needs_a_noise_channel_to_repeat():
+    cfg = world(echo=True)
+    cfg["n_noise"] = 0
+    with pytest.raises(ValueError, match="noise"):
+        generate(cfg, 0)
 
 
 def test_needed_levels_are_given_for_every_step():
@@ -84,7 +101,7 @@ def test_needed_levels_are_given_for_every_step():
         "noise": {MEAN},
         "steady": {PERSISTENCE},
         "drift": {LINEAR},
-        "chaos": {NONLINEAR},
+        "echo": {CONTEXT},
     }
     assert all(len(v) == 3000 for v in needed.values())
 
@@ -99,7 +116,7 @@ def test_the_oracle_is_at_least_as_good_as_persistence_on_every_extra_channel():
 def test_the_summary_scores_every_extra_channel():
     stream = generate(world(**ALL), 0)
     best, naive = ev.summary(stream.oracle, stream), ev.summary(stream.obs, stream)
-    for name in ("drift", "chaos"):
+    for name in ("drift", "echo"):
         assert best[f"late/skill/{name}"] == pytest.approx(1)
         assert naive[f"late/skill/{name}"] == pytest.approx(0)
         assert best[f"late/mse/{name}"] < naive[f"late/mse/{name}"]
@@ -109,10 +126,10 @@ def test_excess_is_0_for_the_oracle_and_1_for_predicting_the_mean():
     stream = generate(world(20000, **ALL), 0)
     flat = np.broadcast_to(stream.obs[10000:].mean(0), stream.obs.shape).astype(np.float32)
     best, mean = ev.summary(stream.oracle, stream), ev.summary(flat, stream)
-    groups = ["retina", "lamps", "noise", "steady", "drift", "chaos", "regime"]
+    groups = ["retina", "lamps", "noise", "steady", "drift", "echo", "regime"]
     assert all(abs(best[f"late/excess/{g}"]) < 1e-9 for g in groups)
     assert mean["late/excess/noise"] == pytest.approx(0, abs=0.01)
-    assert mean["late/excess/chaos"] == pytest.approx(1, abs=0.02)
+    assert mean["late/excess/echo"] == pytest.approx(1, abs=0.02)
     assert mean["late/excess/mean"] == pytest.approx(
         np.mean([mean[f"late/excess/{g}"] for g in groups])
     )

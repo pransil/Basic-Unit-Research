@@ -1,0 +1,37 @@
+# Direction for phase 2
+
+Given by the user on 2026-12-13, on the draft SPEC change "simple before complex". That draft is still under
+review and `SPEC.md` is unchanged, so this file records direction, not a finished design.
+
+## What the user said
+
+1. **Combining predictors (draft question 7).** Look at both the mixture of experts and the residual stack.
+   Develop experiments that test and compare them. Once there is data, ask whether it makes sense to combine the
+   two in some way.
+2. **Complexity (draft question 8).** Think ahead to training much larger systems, where GPU acceleration makes a
+   big difference. Open question from the user: how well does batch processing map to this type of sequence
+   learning?
+3. **Actions (draft question 11).** There are none yet, but they will be a fundamental part of the system, for two
+   purposes:
+   - **Reaching a goal:** act on the world to obtain a reward or to avoid something negative.
+   - **Learning more about the state of the world (SoW):** when several competing abstract representations have no
+     clear winner, take the action that is predicted to reduce the uncertainty. Goals mostly drive this: it is
+     worth doing when less uncertainty would make reaching the goal much more likely.
+4. **Uncertainty is a core property.** The system must handle it, and tell when it is acceptable (it does not
+   affect the goal) and when it is not. If it is not, the system must plan actions that reduce it.
+5. **Three things to keep apart:** the current state that is known, the parts of the current state that are unknown
+   or uncertain, and the predicted state. Getting the prediction right matters most, because it directly affects
+   how well goals are reached. Understanding the present and the past matters only as far as it affects future goal
+   performance.
+
+## What that asks of the work now (a reading, not decided)
+
+- A predictor should also say **how unsure it is, and why**. Two cases look alike in the error but call for
+  opposite behaviour. If the levels disagree, looking again may settle it. If they all agree that a channel is noise,
+  no action will help. `Levels.doubt()` measures the first and the usual error the second.
+- Whether uncertainty is acceptable cannot be decided without a goal. Doubt would have to be weighed by how much it
+  changes what the goal calls for.
+- The mixture-against-stack comparison therefore also scores how well each design knows when it is unsure.
+- A world with actions and rewards is a separate design step, to be agreed with the user before it is built.
+
+Experiments: `experiments/2026-12-13-mixture-vs-stack.md` and `experiments/2026-12-13-gpu-batching.md`.

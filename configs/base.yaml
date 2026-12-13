@@ -80,7 +80,7 @@ world:                  # SPEC §3
   extra:                # channels with a known simplest predictor (world/extra.py); null = off
     steady: null        # mean steps between flips
     drift: null         # slope per step
-    chaos: null         # r of the logistic map
+    echo: null          # true = on
     regime: null        # mean steps per regime
   motifs:               # §9.1, decided: docs/decisions/2026-12-12-motif-set.md
                         # mean_gap = mean steps from onset to onset; null = motif off

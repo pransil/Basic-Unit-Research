@@ -99,7 +99,7 @@ def generate(cfg: dict, seed: int) -> Stream:
     static = noise.normal(0, cfg["noise_std"], (len(states), rules.n_noise))
     truth = np.array(states, dtype=np.int64)
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
-    extra = extra_channels(cfg["extra"], cfg["steps"], more)
+    extra = extra_channels(cfg["extra"], truth[:, State._fields.index("context")], static, more)
     oracle = np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)])
     ignorant = np.concatenate([no_motifs, np.zeros_like(static)], axis=1)
     return Stream(
