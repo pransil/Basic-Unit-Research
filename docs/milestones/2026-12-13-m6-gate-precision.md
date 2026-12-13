@@ -10,7 +10,7 @@ and a learned log-variance per channel weighs the loss and the write threshold. 
 | --- | --- |
 | `units/precision.py` | `Precision` (+P, `precision.learn`), `Whitener` (`slow.whiten`) |
 | `units/gate.py` | `LearnedGate` (model `M3`) |
-| `units/fast.py`, `models.py` | sparse surprise keys (`fast.key_cut`), a read that can stay silent (`fast.silence`), the gate only judges reads that happened |
+| `units/fast.py`, `models.py` | sparse surprise keys (`fast.key_cut`), a read that can stay silent (`fast.silence`, since removed), the gate only judges reads that happened |
 | `world/generator.py` | motifs that arrive late (`start`). Default streams are byte-for-byte the same as before |
 | `configs/plus_p.yaml`, `configs/sharp_m3.yaml` | the best setups. `base.yaml` keeps the SPEC's choices, with everything new switched off |
 

@@ -10,7 +10,7 @@ from basic_units.units.fast import FastUnit
 
 def bank(**changes):
     settings = {"capacity": 4, "temp": 0.1, "s_min": 0.05, "decay": "fixed", "gamma": 0.9}
-    settings |= {"beta": 0.9, "lam": 0.01, "min_share": 0.01, "silence": None}
+    settings |= {"beta": 0.9, "lam": 0.01, "min_share": 0.01}
     return FastUnit(n_key=2, n_obs=3, **{**settings, **changes})
 
 
@@ -176,38 +176,3 @@ def test_lives_records_when_each_memory_was_written_and_lost():
     b.write(np.ones(2), np.ones(3))
     b.write(np.ones(2), np.ones(3))  # step 2, full: the one from step 1 is replaced
     assert b.lives() == [(0, 2), (1, 2), (2, None), (2, None)]
-
-
-# ---------------------------------------------------------------- staying silent
-
-
-def test_silence_competes_like_a_memory_at_that_distance_with_value_zero():
-    b, with_zero = bank(temp=2.0, silence=3.0), bank(temp=2.0)
-    for x in (b, with_zero):
-        x.write(np.zeros(2), np.array([1.0, 2.0, 3.0]))
-        x.write(np.array([1.0, 1.0]), np.array([0.0, 1.0, 0.0]))
-    query = np.array([0.5, 0.0])
-    with_zero.write(query + [np.sqrt(3.0), 0], np.zeros(3))
-    assert np.allclose(b.read(query), with_zero.read(query))
-
-
-def test_a_bank_with_nothing_similar_says_nothing():
-    b = bank(temp=0.1, silence=1.0)
-    b.write(np.zeros(2), np.ones(3))
-    assert np.allclose(b.read(np.full(2, 10.0)), 0, atol=1e-12)
-    assert np.allclose(b.read(np.zeros(2)), 1, atol=1e-3)
-
-
-def test_leaving_one_out_is_exact_with_silence_too():
-    rng = np.random.default_rng(1)
-    keys, values, query = rng.normal(size=(3, 2)), rng.normal(size=(3, 3)), rng.normal(size=2)
-    whole = bank(temp=1.5, silence=1.0)
-    for k, v in zip(keys, values, strict=True):
-        whole.write(k, v)
-    whole.read(query)
-    for i, without in enumerate(whole.leave_one_out()):
-        smaller = bank(temp=1.5, silence=1.0)
-        for j in range(3):
-            if j != i:
-                smaller.write(keys[j], values[j])
-        assert np.allclose(without, smaller.read(query))

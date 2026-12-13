@@ -2,8 +2,7 @@
 # what it changes; a key that is not here is rejected, so new settings are added here first.
 #
 # Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
-# has decided them (docs/decisions/), so nothing can run on an undecided default. Values marked
-# PROVISIONAL were picked by experiment while the user was away, and await their decision.
+# has decided them (docs/decisions/), so nothing can run on an undecided default.
 
 seed: 0
 model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 | M3 (SPEC §4.5)
@@ -22,8 +21,8 @@ slow:                   # SPEC §4.1: the slow, leaky unit
   learn_tau: true
   lr: 0.0005            # Adam
   clip: 1.0             # gradient norm
-  window: 8             # PROVISIONAL, §9.2: backprop reaches back this many steps
-  every: 1              # PROVISIONAL, §9.2: one update per this many steps
+  window: 8             # §9.2, decided: backprop reaches back this many steps
+  every: 1              # §9.2, decided: one update per this many steps
   whiten: false         # divide each input channel by its running spread (not in the SPEC)
 
 precision:              # SPEC §4.4: +P, a learned log-variance per channel
@@ -37,17 +36,15 @@ fast:                   # SPEC §4.2: the fast unit, a bank of one-shot memories
   temp: 10.0            # of the softmax, in squared-distance units of the key
   gamma: 0.9999         # M1, fixed decay per step: half-life 6931 steps
   lam: 0.0001           # M2, credit decay: a memory with no credit has a half-life of 10000 steps
-  credit: exact         # M2, PROVISIONAL, §9.4: exact | first_order
+  credit: exact         # M2, §9.4, decided: exact | first_order
   beta: 0.9             # M2, averaging of credit over the reads a memory takes part in
   min_share: 0.01       # M2, softmax share from which a memory took part in a read
   s_min: 0.05           # a memory weaker than this is deleted
-  silence: null         # squared distance from which a read fades to zero (not in the SPEC);
-                        # null = the SPEC's softmax, which always answers in full
-  key: error            # PROVISIONAL, §9.3: hidden | obs | error (recent slow errors)
+  key: error            # §9.3, decided: hidden | obs | error (recent slow errors)
   key_window: 4         # for obs and error: how many recent steps the key holds
   key_cut: 0            # for error: only count errors beyond this many times the usual (not in the
                         # SPEC); a context without any is neither stored nor looked up. 0 = off
-  threshold: relative   # PROVISIONAL, §9.5: fixed | relative (to each channel's usual error)
+  threshold: relative   # §9.5, decided: fixed | relative (to each channel's usual error)
   theta_write: 1.25     # write when the mean squared slow error is above this
   usual_rate: 0.002     # averaging rate of "usual"
 

@@ -1,8 +1,8 @@
 # What a memory's key is made of (SPEC §9.3)
 
-**Status: PROPOSED, awaiting the user.** Used provisionally since M4 (`fast.key`).
+**Decided by the user on 2026-12-13.** In use since M4 (`fast.key`).
 
-**Proposal: a third option that was not in the SPEC. The key is the slow unit's last 4 prediction
+**Decision: a third option that was not in the SPEC. The key is the slow unit's last 4 prediction
 errors, each divided by that channel's usual error.**
 
 Second-half scores of M1, 5 seeds. Each key has its own best read temperature, write threshold and

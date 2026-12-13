@@ -49,7 +49,7 @@ class FastSlow:
         self.theta, self.credit, self.cut = f["theta_write"], f["credit"], f["key_cut"]
         self._recent = deque([np.zeros(n_obs)] * f["key_window"], maxlen=f["key_window"])
         n_key = len(slow.x) if self.kind == "hidden" else n_obs * f["key_window"]
-        bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share", "silence")
+        bank = ("capacity", "temp", "s_min", "gamma", "beta", "lam", "min_share")
         self.fast = FastUnit(n_key, n_obs, decay=decay, **{k: f[k] for k in bank})
         g = cfg["gate"]
         if gate == "learned":

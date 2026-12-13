@@ -25,13 +25,9 @@ class FastUnit:
         beta: float,
         lam: float,
         min_share: float,
-        silence: float | None = None,
     ):
         """`temp` is in squared-distance units: a key that is `temp` further away counts 1/e as much.
-        `min_share` is the softmax share from which a memory counts as having taken part in a read.
-        `silence` adds a standing answer of zero to every read, as if from a memory at that squared
-        distance: when nothing stored is closer than that, the bank says little. None is the SPEC's
-        plain softmax, which always answers in full."""
+        `min_share` is the softmax share from which a memory counts as having taken part in a read."""
         if decay not in ("fixed", "credit"):
             raise ValueError(f"unknown decay {decay!r}")
         self.keys = np.zeros((capacity, n_key))
@@ -39,7 +35,7 @@ class FastUnit:
         self.strength, self.credit = np.zeros(capacity), np.zeros(capacity)
         self._born = np.zeros(capacity, dtype=int)
         self.temp, self.s_min, self.decay, self.gamma = temp, s_min, decay, gamma
-        self.beta, self.lam, self.min_share, self.silence = beta, lam, min_share, silence
+        self.beta, self.lam, self.min_share = beta, lam, min_share
         self._n = 0  # memories 0 .. n-1 are live
         self._now, self._lost = 0, []
         self.share = np.zeros(0)  # softmax share of each live memory in the last read
@@ -54,10 +50,8 @@ class FastUnit:
             self.share = np.zeros(0)
             return np.zeros(self.values.shape[1])
         closeness = -((self.keys[:n] - query) ** 2).sum(1) / self.temp
-        quiet = -np.inf if self.silence is None else -self.silence / self.temp
-        top = max(closeness.max(), quiet)
-        similar = np.exp(closeness - top)
-        self.share = similar / (similar.sum() + np.exp(quiet - top))
+        similar = np.exp(closeness - closeness.max())
+        self.share = similar / similar.sum()
         return (self.strength[:n] * self.share) @ self.values[:n]
 
     def stay_silent(self) -> np.ndarray:

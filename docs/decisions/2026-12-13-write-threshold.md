@@ -1,9 +1,9 @@
 # When the fast unit writes (SPEC §9.5)
 
-**Status: PROPOSED, awaiting the user.** Used provisionally since M4 (`fast.threshold`,
+**Decided by the user on 2026-12-13.** In use since M4 (`fast.threshold`,
 `fast.theta_write`).
 
-**Proposal: relative to the running error.** Surprise = the mean over channels of (squared error /
+**Decision: relative to the running error.** Surprise = the mean over channels of (squared error /
 that channel's usual squared error). 1 is an ordinary step. Write above 1.25.
 
 With a fixed threshold on the raw error, the 8 noise channels are almost the whole sum, so writes
