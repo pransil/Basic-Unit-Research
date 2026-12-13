@@ -1,8 +1,8 @@
 # Device for phase 1 (SPEC §9.6)
 
-**Status: PROPOSED, awaiting the user.** Used provisionally since M3.
+**Decided by the user on 2026-12-13.** In use since M3.
 
-**Proposal: CPU, one thread per run, with several runs in parallel.**
+**Decision: CPU, one thread per run, with several runs in parallel.**
 
 Milliseconds per online step of the slow unit (forward, backprop, Adam) on the M4, torch 2.15.0:
 

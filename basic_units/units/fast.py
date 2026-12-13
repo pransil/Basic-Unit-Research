@@ -54,6 +54,11 @@ class FastUnit:
         self.share = similar / similar.sum()
         return (self.strength[:n] * self.share) @ self.values[:n]
 
+    def stay_silent(self) -> np.ndarray:
+        """A read that is zero because there is nothing to look up. No memory takes part in it."""
+        self.share = np.zeros(self._n)
+        return np.zeros(self.values.shape[1])
+
     def contributions(self) -> np.ndarray:
         """What each memory added to the last read."""
         return (self.strength[: self._n] * self.share)[:, None] * self.values[: self._n]

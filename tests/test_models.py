@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 from basic_units import models
 from basic_units.run import online
@@ -196,3 +197,112 @@ def test_first_order_credit_is_the_slope_of_the_error_in_strength():
         m.fast.strength[i] = s
         expected.append(-s * (up - down) / (2 * eps))
     assert len(expected) > 3 and np.allclose(gains, expected, rtol=1e-4, atol=1e-8)
+
+
+def test_with_precision_the_fast_unit_measures_surprise_by_it():
+    m = combined(threshold="relative")
+    m.step(np.float32([0, 0, 0]))
+    m.slow.variance = np.array([4.0, 1.0, 0.25])
+    assert np.allclose(m._scale(), [4, 1, 0.25], atol=1e-5)
+    assert m._surprise(np.ones(3)) == pytest.approx((1 / 4 + 1 + 4) / 3, rel=1e-4)
+
+
+def test_replay_with_precision_is_exact_and_has_its_own_cache(tmp_path):
+    cfg = load_config(BASE, ["slow.hidden=8", "slow.whiten=true", "precision.learn=true"])
+    obs = np.random.default_rng(0).normal(size=(120, 4)).astype(np.float32)
+    out = []
+    for cached in (False, True, True):
+        seed_everything(0)
+        cfg["cache_slow"] = cached
+        out.append(online(models.build("M2", cfg, 4, obs), obs))
+    assert np.array_equal(out[0], out[1]) and np.array_equal(out[1], out[2])
+    cfg["precision"]["power"] = 0.25
+    seed_everything(0)
+    models.build("M2", cfg, 4, obs)
+    assert len(list((tmp_path / "cache").glob("slow-*.npz"))) == 2
+
+
+def test_gate_gradient_reaches_only_the_gate():
+    """SPEC M6. M3's slow unit must learn exactly as it does alone, while its gate moves."""
+    cfg = load_config(BASE, ["slow.hidden=8", "fast.theta_write=0.5"])
+    obs = np.random.default_rng(0).normal(size=(80, 4)).astype(np.float32)
+    seed_everything(0)
+    alone = online(models.build("M0", cfg, 4), obs)
+    seed_everything(0)
+    m = models.build("M3", cfg, 4)
+    before = [p.detach().clone() for p in m.gate.parameters()]
+    online(m, obs)
+    assert np.array_equal(alone[-1], m.slow_prediction)
+    assert any(not torch.equal(a, b) for a, b in zip(before, m.gate.parameters(), strict=True))
+
+
+def test_learned_gate_sees_the_slow_state_and_both_last_errors():
+    cfg = load_config(BASE, ["fast.theta_write=0.1", "slow.hidden=2"])
+    m = models.FastSlow(FixedSlow(3), cfg, 3, decay="credit", gate="learned")
+    m.slow.variance = np.array([4.0, 1.0, 0.25])
+    seen = []
+    value = m.gate.value
+    m.gate.value = lambda features: (seen.append(features), value(features))[1]
+    m.step(np.float32([1, 0, 0])), m.step(np.float32([0, 2, 0]))
+    read, target = m._read.copy(), np.float32([1, 1, 50])
+    assert read[1] > 1  # it has a memory, so the two errors differ
+    m.step(target)
+    slow_error, fast_error = target / [2, 1, 0.5], (target - read) / [2, 1, 0.5]
+    slow_error[2] = fast_error[2] = 5  # cut off
+    assert np.allclose(seen[-1], np.r_[np.tanh([1, 1]), slow_error, fast_error], atol=1e-4)
+
+
+def test_m3_is_m2_with_a_learned_gate():
+    cfg = load_config(BASE, ["slow.hidden=8"])
+    m = models.build("M3", cfg, 4)
+    assert m.fast.decay == "credit" and type(m.gate).__name__ == "LearnedGate"
+    assert type(models.build("M2", cfg, 4).gate).__name__ == "ReliabilityGate"
+
+
+# ---------------------------------------------------------------- sparse surprise keys
+
+
+def sparse(**fast):
+    settings = {"threshold": "relative", "theta_write": 0.1, "key": "error", "key_window": 2}
+    m = combined(**{**settings, "key_cut": 3.0, "temp": 1.0, **fast})
+    m.slow.variance = np.array([1.0, 1.0, 0.25])
+    return m
+
+
+def test_a_sparse_key_keeps_only_what_sticks_out_of_each_error():
+    m = sparse()
+    m.step(np.float32([0, 0, 0])), m.step(np.float32([5, -4, 2])), m.step(np.float32([1, 0, -3]))
+    assert np.allclose(m._query, [0, 0, -3, 2, -1, 1], atol=1e-4)  # newest first, in sigmas - 3
+
+
+def test_nothing_is_written_or_read_when_the_context_held_no_surprise():
+    m = sparse()
+    a, quiet, b = np.float32([9, 0, 0]), np.float32([1, 1, 0]), np.float32([0, 9, 0])
+    m.step(quiet), m.step(quiet)
+    m.step(a)  # surprising, but nothing led up to it
+    assert m.writes == 0
+    m.step(b)  # a led up to this one
+    assert m.writes == 1
+    for _ in range(3):
+        out = m.step(quiet)
+    assert np.allclose(out, 0) and m.fast.share.sum() == 0  # silent, though it has memories
+    m.step(a)
+    assert m._read[1] > 1  # and it speaks up when the surprise returns
+
+
+def test_a_cut_needs_the_error_key():
+    with pytest.raises(ValueError, match="key_cut"):
+        combined(key="obs", key_cut=1.0)
+
+
+def test_the_gate_judges_the_fast_unit_only_when_it_spoke():
+    m, judged = sparse(), []
+    m.gate.update = lambda slow, fast, scale: judged.append((slow.copy(), fast.copy()))
+    a, quiet, b = np.float32([9, 0, 0]), np.float32([1, 1, 0]), np.float32([0, 9, 0])
+    for o in (quiet, a, b, quiet, quiet, quiet):  # learns a -> b; nothing to recall until the end
+        m.step(o)
+    before = len(judged)
+    m.step(a)  # the bank was silent about this step
+    assert len(judged) == before
+    m.step(b)  # and spoke about this one
+    assert len(judged) == before + 1 and abs(judged[-1][1][1]) < abs(judged[-1][0][1])

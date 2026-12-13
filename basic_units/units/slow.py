@@ -15,7 +15,9 @@ from collections import deque
 import numpy as np
 import torch
 from torch import Tensor, nn
-from torch.nn.functional import mse_loss, softplus
+from torch.nn.functional import softplus
+
+from basic_units.units.precision import Precision, Whitener
 
 
 class LeakyCell(nn.Module):
@@ -53,6 +55,9 @@ class SlowUnit(nn.Module):
 
     Every `every` steps it takes one optimiser step on the newest `every` prediction errors, so each
     error is used once, with gradients reaching back through at most `window` steps.
+
+    `precision` weighs the channels' errors (SPEC §4.4). `whiten` scales the inputs to equal spread;
+    the predictions and their targets stay in raw units.
     """
 
     def __init__(
@@ -66,6 +71,8 @@ class SlowUnit(nn.Module):
         window: int,
         every: int,
         clip: float,
+        whiten: bool,
+        precision: Precision | None = None,
     ):
         super().__init__()
         if window < every:
@@ -75,24 +82,34 @@ class SlowUnit(nn.Module):
         self.scored_per_update, self.clip = every, clip
         self.optimiser = torch.optim.Adam(self.parameters(), lr=lr)
         self.x = torch.zeros(hidden)
+        self.precision, self._whiten = precision, Whitener(n_obs) if whiten else None
         self._past: deque[tuple[Tensor, Tensor]] = deque(maxlen=window)
         self._targets: deque[Tensor] = deque(maxlen=every)
         self._since_update = 0
         self._losses: list[float] = []
+        self._precision_losses: list[float] = []
+
+    @property
+    def variance(self) -> np.ndarray | None:
+        """Expected squared error per channel, if precision is learned."""
+        return None if self.precision is None else self.precision.variance()
 
     def remember(self, state: Tensor, obs: Tensor) -> None:
         """Keep the state as it was before `obs` was taken in, to replay the step when learning."""
         self._past.append((state, obs))
 
     def loss(self, newest_target: Tensor) -> Tensor:
-        """MSE of the newest predictions, replayed from the oldest state still in the window."""
+        """Squared error of the newest predictions, weighed by precision and averaged. They are
+        replayed from the oldest state still in the window."""
         self._targets.append(newest_target)
         x, states = self._past[0][0], []
         for _, obs in self._past:
             x = self.cell(x, obs)
             states.append(x)
         targets = torch.stack(list(self._targets))
-        return mse_loss(self.readout(torch.tanh(torch.stack(states[-len(targets) :]))), targets)
+        self._error = self.readout(torch.tanh(torch.stack(states[-len(targets) :]))) - targets
+        weights = 1.0 if self.precision is None else self.precision.weights()
+        return (weights * self._error**2).mean()
 
     def step(self, obs: np.ndarray) -> np.ndarray:
         o = torch.tensor(obs)
@@ -103,8 +120,9 @@ class SlowUnit(nn.Module):
             else:
                 self._targets.append(o)
         with torch.no_grad():
-            self.remember(self.x, o)
-            self.x = self.cell(self.x, o)
+            seen = o if self._whiten is None else self._whiten(o)
+            self.remember(self.x, seen)
+            self.x = self.cell(self.x, seen)
             return self.readout(torch.tanh(self.x)).numpy()
 
     def _learn(self, newest_target: Tensor) -> None:
@@ -115,6 +133,8 @@ class SlowUnit(nn.Module):
         self.optimiser.step()
         self._since_update = 0
         self._losses.append(loss.item())
+        if self.precision is not None:
+            self._precision_losses.append(self.precision.learn(self._error))
 
     def stats(self) -> dict[str, float]:
         """Training loss since the last call, and the spread of time constants now."""
@@ -127,4 +147,8 @@ class SlowUnit(nn.Module):
         if self._losses:
             out["loss/slow"] = float(np.mean(self._losses))
             self._losses = []
+        if self._precision_losses:
+            out["loss/precision"] = float(np.mean(self._precision_losses))
+            self._precision_losses = []
+            out |= {f"variance/{i}": float(v) for i, v in enumerate(self.variance)}
         return out

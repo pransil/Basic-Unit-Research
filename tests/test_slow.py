@@ -19,6 +19,7 @@ DEFAULTS = {
     "window": 3,
     "every": 1,
     "clip": 1.0,
+    "whiten": False,
 }
 
 
