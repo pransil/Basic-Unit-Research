@@ -10,7 +10,13 @@ import pytest
 
 from basic_units import eval as ev
 from basic_units import models
-from basic_units.levels import LearnedControl, Levels, RecordControl, RunningAverage
+from basic_units.levels import (
+    GreedyControl,
+    LearnedControl,
+    Levels,
+    RecordControl,
+    RunningAverage,
+)
 from basic_units.run import online
 from basic_units.utils.config import load_config
 from basic_units.utils.repro import seed_everything
@@ -138,6 +144,77 @@ def test_long_traces_remember_a_level_that_is_rarely_needed():
     assert kept[0] == pytest.approx(0.5, abs=0.02) and kept[1] > 0.6
 
 
+# ---------------------------------------------------------------- one tool at a time
+
+
+def greedy(levels, n_obs=1, **settings):
+    settings = {"check": 10, "margin": 0.05, "memory": 100, "lam": 0.0} | settings
+    costs = [level.cost for level in levels]
+    return Levels(levels, n_obs, "greedy", GreedyControl(len(levels), n_obs, costs, **settings))
+
+
+def order(model, channel=0):
+    """The tools in use on a channel, first applied first."""
+    place = model.control.place[:, channel]
+    return [int(k) for k in np.argsort(place) if place[k] >= 0]
+
+
+def test_greedy_takes_the_tool_that_helps_most_then_the_one_that_helps_most_with_the_rest():
+    model = greedy([Fixed([1.0]), Fixed([-5.0]), Fixed([2.0])])
+    sizes = []
+    for _ in range(60):
+        out = model.step(np.array([3.0]))
+        sizes.append(len(order(model)))
+    assert order(model) == [2, 0] and out[0] == 3
+    assert sizes[5] == 0 and sizes[15] == 1 and sizes[25] == 2  # one at every check
+
+
+def test_greedy_stops_when_the_rest_is_not_worth_it():
+    model = greedy([Fixed([2.0]), Fixed([0.02])])
+    for _ in range(60):
+        model.step(np.array([3.0]))
+    assert order(model) == [0]
+
+
+def test_a_tool_in_use_learns_what_was_left_for_it_and_a_waiting_tool_what_is_left_now():
+    levels = [Fixed([1.0]), Fixed([-5.0]), Fixed([2.0])]
+    model = greedy(levels)
+    for _ in range(60):
+        model.step(np.array([3.0]))
+    assert [level.targets[-1][0] for level in levels] == [1, 0, 3]
+
+
+def test_greedy_chooses_for_every_channel_by_itself():
+    model = greedy([Fixed([1.0, 0.0]), Fixed([0.0, 1.0])], n_obs=2)
+    for _ in range(60):
+        model.step(np.ones(2))
+    assert (order(model, 0), order(model, 1)) == ([0], [1])
+
+
+def test_greedy_drops_a_tool_that_has_come_to_hurt():
+    model = greedy([Fixed([2.0])])
+    for _ in range(60):
+        model.step(np.array([2.0]))
+    assert order(model) == [0]
+    for _ in range(60):
+        model.step(np.array([0.0]))
+    assert order(model) == []
+
+
+def test_more_is_tried_where_it_matters_more():
+    """Both channels need the same two tools. The second tool saves little, so at this price only
+    the important channel gets it."""
+    tools = []
+    for importance in ([1.0, 1.0], [1.0, 20.0]):
+        levels = [Fixed([2.0, 2.0]), Fixed([0.5, 0.5])]
+        levels[0].cost = 0.0
+        model = greedy(levels, n_obs=2, lam=2.0, importance=importance)
+        for _ in range(100):
+            model.step(np.array([3.0, 3.0]))
+        tools.append([len(order(model, c)) for c in range(2)])
+    assert tools == [[1, 1], [1, 2]]
+
+
 # ---------------------------------------------------------------- learned control
 
 
@@ -240,7 +317,9 @@ def test_the_slow_unit_learns_its_input_unless_told_otherwise():
 # ---------------------------------------------------------------- whole models
 
 
-@pytest.mark.parametrize("model", ["mix", "mix_learned", "stack", "stack_learned"])
+@pytest.mark.parametrize(
+    "model", ["mix", "mix_learned", "stack", "stack_learned", "greedy", "greedy_learned"]
+)
 def test_models_run_and_report_their_weights(model):
     from basic_units.world.generator import generate
 

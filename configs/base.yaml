@@ -6,7 +6,7 @@
 
 seed: 0
 model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 | M3 (SPEC §4.5)
-                        # mix | mix_learned | stack | stack_learned (experiment, not in the SPEC)
+                        # mix | stack | greedy, each also with _learned (experiment, not in the SPEC)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -55,7 +55,7 @@ gate:                   # SPEC §4.3
   lr: 0.001             # M3, learned gate: Adam
   per_channel: true     # one weight per output channel instead of one overall
 
-levels:                 # for mix and stack: an experiment, not in the SPEC (levels.py)
+levels:                 # for mix, stack and greedy: an experiment, not in the SPEC (levels.py)
   use: [persistence, mean, linear, small, full]  # in the order of a stack, simplest first
   mean_rate: 0.002      # averaging rate of "mean"
   order: 8              # steps that "linear" looks back
@@ -64,6 +64,10 @@ levels:                 # for mix and stack: an experiment, not in the SPEC (lev
   temp: 0.5             # of the weights: lower = the best level takes all
   lam: 0.0              # price of compute, in log error for the costliest level
   fast: null            # null | reliability | learned: gate of a fast unit on top of the levels
+  check: 500            # greedy: steps between changes to the levels in use
+  margin: 0.05          # greedy: smallest fall in log error worth a change
+  memory: 1000          # greedy: averaging time of the errors it compares, in steps
+  importance: null      # greedy: one number per channel; divides the price. null = all equal
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
 

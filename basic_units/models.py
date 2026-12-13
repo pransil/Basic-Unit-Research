@@ -8,6 +8,7 @@ M3   the same as M2, but the gate is learned
 
 mix, stack                   levels of rising complexity, combined by their track record (levels.py)
 mix_learned, stack_learned   the same, with the weights set by a small network
+greedy, greedy_learned       levels added one at a time, each where it helps most (levels.py)
 """
 
 from __future__ import annotations
@@ -22,7 +23,13 @@ import numpy as np
 import torch
 
 from basic_units import eval as ev
-from basic_units.levels import LearnedControl, Levels, RecordControl, RunningAverage
+from basic_units.levels import (
+    GreedyControl,
+    LearnedControl,
+    Levels,
+    RecordControl,
+    RunningAverage,
+)
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
 from basic_units.units.fast import FastUnit
@@ -219,20 +226,23 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels:
     # the full unit is made first, so its random start does not depend on the other levels
     made = {level: make[level]() for level in sorted(c["use"], key=lambda level: level != "full")}
     levels = [made[level] for level in c["use"]]
-    structure, n = "mixture" if name.startswith("mix") else "stack", len(levels)
+    structure, n = name.removesuffix("_learned").replace("mix", "mixture"), len(levels)
+    costs, control = [level.cost for level in levels], None
     if name.endswith("_learned"):
         state = cfg["slow"]["hidden"] if "full" in c["use"] else c["small_hidden"]
         state = state if {"full", "small"} & set(c["use"]) else 0
         control = LearnedControl(n, n_obs, state + n * n_obs, structure, c["hidden"], c["lr"])
-    else:
-        costs = [level.cost for level in levels]
+    if structure == "greedy":
+        settings = {k: c[k] for k in ("check", "margin", "memory", "lam", "importance")}
+        control = GreedyControl(n, n_obs, costs, **settings, gate=control)
+    elif control is None:
         control = RecordControl(n, n_obs, structure, c["taus"], c["temp"], c["lam"], costs)
     return Levels(levels, n_obs, structure, control, names=c["use"])
 
 
 def build(name: str, cfg: dict, n_obs: int, obs: np.ndarray | None = None):
     """Build a model. `obs` is only used to replay a recorded slow unit, when `cache_slow` is on."""
-    if name.removesuffix("_learned") in ("mix", "stack"):
+    if name.removesuffix("_learned") in ("mix", "stack", "greedy"):
         levels, gate = _build_levels(name, cfg, n_obs), cfg["levels"]["fast"]
         return levels if gate is None else FastSlow(levels, cfg, n_obs, "credit", gate)
     kinds = {"M0": None, "M1": ("fixed", "reliability"), "M2": ("credit", "reliability")}

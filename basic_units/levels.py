@@ -1,15 +1,20 @@
-"""Predictors of rising complexity, put together in one of two ways.
+"""Predictors of rising complexity, put together in one of three ways.
 
 mixture   every level predicts the next observation, and a weighted average is taken.
           Weights sum to 1 per channel. Every level learns the observation itself.
 stack     every level predicts what the levels below it got wrong, and the corrections are added,
           each times a gate between 0 and 1. Phase 1's "slow + gate x fast" is a stack of two.
+greedy    one tool at a time: take the level that lowers the error most, then the one that lowers
+          what is left most, until the rest is not worth it. It picks like a mixture and works on
+          the remainder like a stack, and the order is found per channel instead of given.
 
-Both get the same levels, the same inputs and the same two kinds of control:
+All get the same levels and inputs. Mixture and stack have two kinds of control:
 
 RecordControl    weights follow from each level's track record: its running squared error, kept over
                  several time scales at once. Nothing is trained.
 LearnedControl   a small network sets the weights from the current context.
+
+Greedy has GreedyControl, with or without a learned gate on every level in use.
 """
 
 from __future__ import annotations
@@ -131,6 +136,79 @@ class LearnedControl(nn.Module):
         self.learn(parts, target, scale)
 
 
+class GreedyControl:
+    """Keeps, per channel, an ordered list of the levels in use, and tries one change at a time.
+
+    It tracks the error of the whole prediction, and what that error would be if each level were
+    added (or taken out, if it is in use). At every check, each channel makes the one change that
+    lowers its log error most, if that beats `margin` plus the level's price. A taken-out level earns
+    its price back. The price is `lam` for the costliest level, divided by the channel's importance.
+    """
+
+    def __init__(
+        self,
+        n_levels: int,
+        n_obs: int,
+        costs: list[float],
+        check: int,
+        margin: float,
+        memory: float,
+        lam: float,
+        importance: list[float] | None = None,
+        gate: LearnedControl | None = None,
+    ):
+        self.place = np.full((n_levels, n_obs), -1)  # position in the order; -1 = waiting
+        self.on = np.ones(n_levels, dtype=bool)
+        self.check, self.margin, self.gate = check, margin, gate
+        matters = np.ones(n_obs) if importance is None else np.asarray(importance, float)
+        self._price = lam * np.array(costs, float)[:, None] / (max(costs) or 1.0) / matters
+        self._rate, self._steps = 1 / memory, 0
+        self._now, self._seen = np.zeros(n_obs), np.zeros(n_obs)
+        self._changed = np.zeros((n_levels, n_obs))  # error with each level added or taken out
+        self._w = np.zeros((n_levels, n_obs))
+
+    @property
+    def used(self) -> np.ndarray:
+        return (self.place >= 0) & self.on[:, None]
+
+    def value(self, features: np.ndarray | None) -> np.ndarray:
+        self._w = self.used * (1.0 if self.gate is None else self.gate.value(features))
+        return self._w
+
+    def observe(self, parts, target, without, with_, scale) -> None:
+        if self.gate is not None:
+            self.gate.learn(parts * self.used, target, scale)
+        error = target - (self._w * parts).sum(0)
+        changed = np.where(self.used, error + self._w * parts, error - parts)
+        self._seen += self._rate * (1 - self._seen)
+        self._now += self._rate * (error**2 - self._now)
+        self._changed += self._rate * (changed**2 - self._changed)
+        self._steps += 1
+        if self._steps % self.check == 0:
+            self._change(self._gain())
+
+    def _gain(self) -> np.ndarray:
+        """Fall in log error from changing each level, less its price."""
+        seen = np.maximum(self._seen, 1e-12)
+        fall = np.log(self._now / seen + FLOOR) - np.log(self._changed / seen + FLOOR)
+        return np.where(self.used, fall + self._price, fall - self._price)
+
+    def _change(self, gain: np.ndarray) -> None:
+        gain = np.where(self.on[:, None], gain, -np.inf)
+        best = gain.argmax(0)
+        for c in np.flatnonzero(gain.max(0) > self.margin):
+            k = best[c]
+            self.place[k, c] = -1 if self.place[k, c] >= 0 else self.place[:, c].max() + 1
+            self._now[c] = self._seen[c] = 0  # the old record is about another combination
+            self._changed[:, c] = 0
+
+    def chance(self) -> np.ndarray:
+        """How likely each level belongs in the sum, judging by the record so far."""
+        seen = np.maximum(self._seen, 1e-12)
+        fall = np.log(self._now / seen + FLOOR) - np.log(self._changed / seen + FLOOR)
+        return 1 / (1 + np.exp(np.clip(np.where(self.used, fall, -fall), -50, 50)))
+
+
 class Levels:
     """Runs all levels on every step, combines them, and tells each one what to learn.
 
@@ -139,7 +217,7 @@ class Levels:
     """
 
     def __init__(self, levels: list, n_obs: int, structure: str, control, names=None, usual=0.002):
-        if structure not in ("mixture", "stack"):
+        if structure not in ("mixture", "stack", "greedy"):
             raise ValueError(f"unknown structure {structure!r}")
         self.levels, self.structure, self.control = levels, structure, control
         self.names = names or [str(i) for i in range(len(levels))]
@@ -155,10 +233,15 @@ class Levels:
         return next((v.x for v in reversed(self.levels) if hasattr(v, "x")), np.zeros(0))
 
     def below(self) -> np.ndarray:
-        """What a stack predicted before each level added its part. Zero for a mixture."""
+        """What was predicted before each level added its part. Zero for a mixture. In greedy, a
+        level that is not in use comes after all that are."""
         if self.structure == "mixture":
             return np.zeros_like(self.parts)
         gated = self.weights * self.parts
+        if self.structure == "greedy":
+            place = self.control.place
+            earlier = (place[None] >= 0) & ((place[None] < place[:, None]) | (place[:, None] < 0))
+            return (earlier * gated[None]).sum(1)
         return np.cumsum(gated, axis=0) - gated
 
     def step(self, obs: np.ndarray) -> np.ndarray:
@@ -194,6 +277,8 @@ class Levels:
         w, p = self.weights, self.parts
         if self.structure == "mixture":
             return (w * (p - (w * p).sum(0)) ** 2).sum(0)
+        if self.structure == "greedy":
+            w = self.control.chance()
         return (w * (1 - w) * p**2).sum(0)
 
     def switch_off(self, level: int) -> None:
