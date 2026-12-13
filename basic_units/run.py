@@ -39,7 +39,7 @@ def make_model(cfg: dict, stream: Stream):
             return ev.Replay(stream.oracle)
         case "linear_ar":
             return ev.LinearAR(n_obs, **cfg["linear_ar"])
-    return models.build(cfg["model"], cfg, n_obs)
+    return models.build(cfg["model"], cfg, n_obs, stream.obs)
 
 
 def online(
