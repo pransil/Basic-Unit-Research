@@ -55,7 +55,7 @@ one-off figure rests on about 2 memories per run.
 | credit formula | `test_credit_is_a_running_mean_of_the_gain_for_memories_that_took_part`, `test_strength_follows_the_credit_formula` |
 | exact "without it" | `test_leaving_one_out_equals_a_bank_that_never_had_it`, `test_models.py::test_m2_credits_each_memory_with_the_error_it_saved` |
 
-15 faults were injected: 14 caught at first, the last after one new test.
+15 faults were injected: 13 caught at first, the other 2 after two new tests.
 
 ## Needs the user
 

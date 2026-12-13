@@ -21,7 +21,7 @@ M2, second-half scores, 10 seeds not used for tuning (100 to 109), sweep
 | 256 | **exact** | **0.811** | **0.551** | 0.479 | 0.103 |
 
 Paired by seed, exact is better on kicks on 9, 8 and 10 of 10 seeds. The slow unit takes about 0.56 ms
-per step, so exact credit adds 2 to 6% to the total.
+per step, so exact credit adds 2 to 5% to the total.
 
 One more choice that came with it: errors are divided by each channel's usual error before they are
 compared. Credit then has a natural size (1 = one channel's ordinary error), which the SPEC's

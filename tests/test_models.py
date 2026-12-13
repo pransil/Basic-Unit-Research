@@ -172,3 +172,27 @@ def test_unknown_credit_is_refused():
     cfg = load_config(BASE, ["fast.credit=guess"])
     with pytest.raises(ValueError, match="credit"):
         models.FastSlow(FixedSlow(3), cfg, 3, decay="credit")
+
+
+def test_first_order_credit_is_the_slope_of_the_error_in_strength():
+    """Checked by nudging each strength and measuring the error of the whole prediction."""
+    cfg = load_config(BASE, ["fast.credit=first_order", "fast.theta_write=0.5"])
+    m = models.FastSlow(FixedSlow(3), cfg, 3, decay="credit")
+    rng = np.random.default_rng(0)
+    for _ in range(12):
+        m.step(rng.normal(size=3).astype(np.float32))
+    target, g, scale = rng.normal(size=3), m.gate.value(), m._scale()
+
+    def error():
+        return ((target - g * m.fast.read(m._query)) ** 2 / scale).sum()
+
+    gains, expected = m._gains(target), []
+    for i in range(len(m.fast)):
+        s, eps = m.fast.strength[i], 1e-5
+        m.fast.strength[i] = s + eps
+        up = error()
+        m.fast.strength[i] = s - eps
+        down = error()
+        m.fast.strength[i] = s
+        expected.append(-s * (up - down) / (2 * eps))
+    assert len(expected) > 3 and np.allclose(gains, expected, rtol=1e-4, atol=1e-8)
