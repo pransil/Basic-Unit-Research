@@ -237,19 +237,19 @@ def test_gate_gradient_reaches_only_the_gate():
 
 
 def test_learned_gate_sees_the_slow_state_and_both_last_errors():
-    cfg = load_config(BASE, ["fast.theta_write=0.5", "slow.hidden=2", "fast.usual_rate=1"])
+    cfg = load_config(BASE, ["fast.theta_write=0.1", "slow.hidden=2"])
     m = models.FastSlow(FixedSlow(3), cfg, 3, decay="credit", gate="learned")
+    m.slow.variance = np.array([4.0, 1.0, 0.25])
     seen = []
     value = m.gate.value
     m.gate.value = lambda features: (seen.append(features), value(features))[1]
-    a, b = np.float32([1, 0, 0]), np.float32([0, 1, 0])
-    m.step(a), m.step(b)
-    read = m._read.copy()
-    m.step(a)
-    scale = np.sqrt(m._scale())
-    assert np.allclose(
-        seen[-1], np.r_[np.tanh([1, 1]), a / scale, np.clip((a - read) / scale, -5, 5)], atol=1e-3
-    )
+    m.step(np.float32([1, 0, 0])), m.step(np.float32([0, 2, 0]))
+    read, target = m._read.copy(), np.float32([1, 1, 50])
+    assert read[1] > 1  # it has a memory, so the two errors differ
+    m.step(target)
+    slow_error, fast_error = target / [2, 1, 0.5], (target - read) / [2, 1, 0.5]
+    slow_error[2] = fast_error[2] = 5  # cut off
+    assert np.allclose(seen[-1], np.r_[np.tanh([1, 1]), slow_error, fast_error], atol=1e-4)
 
 
 def test_m3_is_m2_with_a_learned_gate():
