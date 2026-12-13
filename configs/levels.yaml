@@ -1,0 +1,10 @@
+# Mixture against residual stack, on the world with four extra channels whose simplest sufficient
+# predictor is known (experiments/2026-12-13-mixture-vs-stack.md). The slow units are those of plus_p.
+base: plus_p.yaml
+model: mix
+world:
+  extra:
+    steady: 2000
+    drift: 0.002
+    chaos: 3.99
+    regime: 5000

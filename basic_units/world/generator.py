@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 
 import numpy as np
 
+from basic_units.world.extra import MEAN, extra_channels
 from basic_units.world.motifs import IDLE, MOTIF_NAMES, ONE_OFF, Rules, State
 from basic_units.world.oracle import expected_next
 
@@ -33,6 +34,9 @@ class Stream:
     step: np.ndarray
     groups: dict[str, slice]
     split: dict[int, int]  # motif id -> the step at which its variants first differ
+    needed: dict[str, np.ndarray] = field(
+        default_factory=dict
+    )  # group -> level needed at t (extra.py)
 
 
 def _pick(options: tuple[tuple[float, State], ...], draw: float) -> State:
@@ -77,12 +81,16 @@ def _walk(
     return states
 
 
+def _join(blocks: list[np.ndarray], columns: list[np.ndarray]) -> np.ndarray:
+    return np.concatenate([*blocks, *(c[:, None] for c in columns)], axis=1).astype(np.float32)
+
+
 def generate(cfg: dict, seed: int) -> Stream:
     """The stream for a `world` config and a seed. Events and noise have separate random streams, so
-    changing the noise channels leaves the events as they were."""
+    changing the noise channels leaves the events as they were. So do the extra channels."""
     rules_at = _rules_over_time(cfg)
     rules = rules_at(0)  # for everything that does not depend on how often motifs start
-    events, noise = np.random.default_rng(seed).spawn(2)
+    events, noise, more = np.random.default_rng(seed).spawn(3)
     states = _walk(rules_at, cfg["steps"], cfg["motifs"]["one_off"]["window"], events)
 
     foresee = cache(expected_next)
@@ -91,17 +99,20 @@ def generate(cfg: dict, seed: int) -> Stream:
     static = noise.normal(0, cfg["noise_std"], (len(states), rules.n_noise))
     truth = np.array(states, dtype=np.int64)
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
+    extra = extra_channels(cfg["extra"], cfg["steps"], more)
+    oracle = np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)])
+    ignorant = np.concatenate([no_motifs, np.zeros_like(static)], axis=1)
     return Stream(
-        obs=np.concatenate([signal, static], axis=1).astype(np.float32),
-        oracle=np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)]).astype(
-            np.float32
-        ),
-        layer0=np.concatenate([no_motifs, np.zeros_like(static)], axis=1).astype(np.float32),
+        obs=_join([signal, static], [c.obs for c in extra.values()]),
+        oracle=_join([oracle], [c.oracle for c in extra.values()]),
+        layer0=_join([ignorant], [c.oracle for c in extra.values()]),
         **{name: truth[:, i] for i, name in enumerate(State._fields)},
         groups={
             "retina": slice(0, rules.n_cells),
             "lamps": slice(rules.n_cells, n_signal),
             "noise": slice(n_signal, n_obs),
+            **{name: slice(n_obs + i, n_obs + i + 1) for i, name in enumerate(extra)},
         },
         split=rules.split,
+        needed={"noise": np.full(len(states), MEAN)} | {n: c.needed for n, c in extra.items()},
     )

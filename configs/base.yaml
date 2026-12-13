@@ -6,6 +6,7 @@
 
 seed: 0
 model: persistence      # persistence | linear_ar | oracle | M0 | M1 | M2 | M3 (SPEC §4.5)
+                        # mix | mix_learned | stack | stack_learned (experiment, not in the SPEC)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -54,6 +55,17 @@ gate:                   # SPEC §4.3
   lr: 0.001             # M3, learned gate: Adam
   per_channel: true     # one weight per output channel instead of one overall
 
+levels:                 # for mix and stack: an experiment, not in the SPEC (levels.py)
+  use: [persistence, mean, linear, small, full]  # in the order of a stack, simplest first
+  mean_rate: 0.002      # averaging rate of "mean"
+  order: 8              # steps that "linear" looks back
+  small_hidden: 16      # units of "small"; "full" is the slow unit above
+  taus: [1, 10, 100, 1000]  # time scales of the track record, in steps
+  temp: 0.5             # of the weights: lower = the best level takes all
+  lam: 0.0              # price of compute, in log error for the costliest level
+  hidden: 32            # learned control: size of its network
+  lr: 0.001             # learned control: Adam
+
 cache_slow: false       # reuse recorded slow-unit runs; the numbers are the same, only faster
 
 world:                  # SPEC §3
@@ -65,6 +77,11 @@ world:                  # SPEC §3
   n_noise: 8            # channels with no rule
   noise_std: 1.0
   context_hold: 200     # mean steps between flips of the context lamp; null = never flips
+  extra:                # channels with a known simplest predictor (world/extra.py); null = off
+    steady: null        # mean steps between flips
+    drift: null         # slope per step
+    chaos: null         # r of the logistic map
+    regime: null        # mean steps per regime
   motifs:               # §9.1, decided: docs/decisions/2026-12-12-motif-set.md
                         # mean_gap = mean steps from onset to onset; null = motif off
                         # start = first step at which the motif may begin
