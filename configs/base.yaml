@@ -2,15 +2,15 @@
 # what it changes; a key that is not here is rejected, so new settings are added here first.
 #
 # Each milestone adds its own section, with its code. SPEC §9 questions get no key until the user
-# has decided them (docs/decisions/), so nothing can run on an undecided default:
-#   §9.2 truncated BPTT window K, update rate (M3)
+# has decided them (docs/decisions/), so nothing can run on an undecided default. Values marked
+# PROVISIONAL were picked by experiment while the user was away, and await their decision:
 #   §9.3 memory key                           (M4)
 #   §9.4 credit counterfactual                (M5)
 #   §9.5 write threshold                      (M4)
 #   §9.6 device                               (M3, after a benchmark)
 
 seed: 0
-model: persistence      # persistence | linear_ar | oracle
+model: persistence      # persistence | linear_ar | oracle | M0 (SPEC §4.5)
 
 eval:                   # SPEC §7
   window: 1000          # steps per row of metrics.jsonl
@@ -18,6 +18,16 @@ eval:                   # SPEC §7
 linear_ar:              # least squares on the last `order` observations (SPEC §7.1)
   order: 4              # one more than the longest wait inside a motif
   ridge: 1.0
+
+slow:                   # SPEC §4.1: the slow, leaky unit
+  hidden: 64
+  dt: 1.0
+  tau_init: [1.5, 8.0]  # range of starting time constants, in steps
+  learn_tau: true
+  lr: 0.003             # Adam
+  clip: 1.0             # gradient norm
+  window: 8             # PROVISIONAL, §9.2: backprop reaches back this many steps
+  every: 1              # PROVISIONAL, §9.2: one update per this many steps
 
 world:                  # SPEC §3
   steps: 50000          # one stream per seed (§3.3)
