@@ -61,6 +61,15 @@ def test_the_hazard_rises_around_the_expected_time_and_adds_up_to_the_whole_dist
     assert ((hazard >= 0) & (hazard <= 1)).all() and still_waiting[300] < 1e-6
 
 
+def test_waiting_halves_at_the_expected_delay():
+    """The hazard is the chance given the wait so far. Without that, 61% would still be waiting."""
+    d = draw(mean=100, spread=0.1, pattern=0.0, n=200, rng=np.random.default_rng(0))
+    timer = lived(Timer("stack"), d)
+    still_waiting = np.cumprod([1 - timer.hazard(k) for k in range(150)])
+    assert still_waiting[round(timer.expects()[0] - 1.5)] == pytest.approx(0.5, abs=0.03)
+    assert still_waiting[-1] < 0.01
+
+
 def test_surprise_is_lower_for_a_likely_delay():
     d = draw(mean=100, spread=0.1, pattern=0.0, n=100, rng=np.random.default_rng(0))
     timer = lived(Timer("greedy"), d)

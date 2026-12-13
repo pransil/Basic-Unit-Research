@@ -47,6 +47,21 @@ def test_turning_one_extra_channel_off_leaves_the_others_as_they_were():
     assert np.array_equal(channel(both, "echo"), channel(one, "echo"))
 
 
+def test_extra_channels_with_chance_in_them_do_not_share_it():
+    """Echo has none of its own, so it cannot show this."""
+    every = generate(world(**ALL), 0)
+    for name in ("steady", "drift", "regime"):
+        alone = generate(world(**{name: ALL[name]}), 0)
+        assert np.array_equal(channel(every, name), channel(alone, name))
+
+
+def test_the_oracle_foresees_echo_and_regime_exactly():
+    stream = generate(world(steps=20000, echo=True, regime=2000), 0)
+    for name in ("echo", "regime"):
+        c = stream.groups[name].start
+        assert np.allclose(stream.oracle[:-1, c], stream.obs[1:, c])
+
+
 def test_steady_holds_for_about_the_mean_hold():
     x = channel(generate(world(60000, steady=200), 0), "steady")
     assert set(np.unique(x)) == {0, 1}

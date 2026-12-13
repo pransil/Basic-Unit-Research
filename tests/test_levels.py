@@ -201,6 +201,28 @@ def test_greedy_drops_a_tool_that_has_come_to_hurt():
     assert order(model) == []
 
 
+def test_greedy_drops_a_costly_tool_that_no_longer_earns_its_price():
+    """It still helps a little, so only its price can take it out."""
+    model = greedy([Fixed([2.0])], lam=2.0)
+    for _ in range(60):
+        model.step(np.array([2.0]))
+    assert order(model) == [0]
+    for _ in range(400):
+        model.step(np.array([10.0]))
+    assert order(model) == []
+
+
+def test_greedy_doubts_a_tool_until_its_record_is_clear():
+    """The tool is right half the time, so it is a coin toss. Then it is always right."""
+    model = greedy([Fixed([1.0])], margin=10.0)
+    for t in range(400):
+        model.step(np.array([t % 2.0]))
+    assert model.doubt()[0] == pytest.approx(0.25, abs=0.01)
+    for _ in range(2000):
+        model.step(np.array([1.0]))
+    assert model.doubt()[0] < 0.01
+
+
 def test_more_is_tried_where_it_matters_more():
     """Both channels need the same two tools. The second tool saves little, so at this price only
     the important channel gets it."""
@@ -216,6 +238,13 @@ def test_more_is_tried_where_it_matters_more():
 
 
 # ---------------------------------------------------------------- learned control
+
+
+@pytest.mark.parametrize("structure, start", [("mixture", 1 / 3), ("stack", 1 / 2)])
+def test_learned_control_starts_without_a_favourite(structure, start):
+    seed_everything(0)
+    control = LearnedControl(3, 2, 4, structure, hidden=8, lr=0.02)
+    assert np.allclose(control.value(np.array([1.0, -2.0, 0.5, 3.0])), start)
 
 
 @pytest.mark.parametrize("structure", ["mixture", "stack"])
