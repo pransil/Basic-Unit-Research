@@ -12,8 +12,10 @@ decided and why, and when to look again. Read and written by `basic_units/regist
 - `sensors/<group>.yaml`: a group of channels as the world lays them out, its kind, and what each
   generation placed on it.
 
-Evolution: a unit (and variant) is inherited by a kind when the selector placed it on more than half
-of that kind's groups over a generation's runs. Inherited units are still tested in every trial,
+Evolution: a sensor inherits a unit (and variant) placed on it in more than half of a generation's runs;
+a kind inherits one placed on more than half of its groups (the start for a sensor never seen). The
+sensor's own line comes first.
+Inherited units are still tested in every trial,
 and dropped when they stop paying. Generation runs use tuning seeds only, never the seeds a result is
 scored on.
 

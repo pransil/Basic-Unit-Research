@@ -236,6 +236,11 @@ def test_what_was_inherited_is_placed_at_once_by_the_kind_of_its_channel():
     assert perfect.placed == {"pattern": "only"}
 
 
+def test_a_sensor_inherits_by_its_own_name_before_its_kind():
+    perfect, selector, _ = selected(start={"noise": ["perfect/only"], "flash": []}, steps=250)
+    assert perfect.placed == {"noise": "only"}  # its own line; "flash" (pattern's kind) has none
+
+
 def test_a_placed_tool_that_no_longer_earns_its_price_is_dropped():
     perfect, selector, _ = selected(start={"continuous": ["perfect/only"]}, steps=1300)
     assert "noise" not in perfect.placed

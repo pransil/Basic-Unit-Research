@@ -1,0 +1,19 @@
+name: retina
+generations:
+- generation: 0
+  date: '2026-12-14'
+  runs: 4
+  placed:
+    lookup/cell:
+    - 3
+    - 4
+    lookup/levels:
+    - 1
+    - 4
+  inherit:
+  - lookup/cell
+  why: 'inherit what the selector placed on this sensor in more than half of the 4
+    runs: lookup/cell (3 of 4). A sensor''s own line comes before its kind''s.'
+kind: continuous array
+inherit:
+- lookup/cell

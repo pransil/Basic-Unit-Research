@@ -87,7 +87,10 @@ def test_a_generation_passes_on_what_was_placed_on_most_groups_of_a_kind(root, t
     assert (
         rec["kinds"]["continuous"]["inherit"] == []
     )  # change on jumps in 1 of 2 runs: not more than half
-    assert registry.start(root) == {"flash": ["pairer/only"]}
+    # a sensor inherits what was placed on it in more than half of the runs (cue_0: 2 of 2)
+    assert rec["sensors"]["cue_0"]["inherit"] == ["pairer/only"]
+    assert rec["sensors"]["effect_0"]["inherit"] == []  # 1 of 2
+    assert registry.start(root) == {"flash": ["pairer/only"], "cue_0": ["pairer/only"]}
     assert set(rec["sensors"]) == {"cue_0", "cue_1", "effect_0", "jumps"}
     assert rec["sensors"]["cue_0"]["kind"] == "flash"
 

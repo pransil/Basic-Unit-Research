@@ -14,9 +14,12 @@ The record is YAML under `registry/` (one file per entry, so a diff shows what a
   unit was placed on groups of that kind, and why the inheritance was set as it was.
 - `sensors/<group>.yaml`: a group of channels, the kind the selector found and what was placed on it.
 
-Evolution is a rule, not a hand choice: a unit (with its variant) is inherited by a kind when the
-selector placed it on more than half of that kind's groups over the generation's runs. Inheritance is
-only a start: every trial still tests what is placed, and drops it when it no longer pays.
+Evolution is a rule, not a hand choice. A sensor inherits a unit (with its variant) when the selector
+placed it on that sensor in more than half of the generation's runs: the sensor and its unit evolve
+as a pair. A kind inherits a unit when it was placed on more than half of that kind's groups over the
+runs; that is the start for a sensor the record has never seen. A sensor's own line comes first.
+Inheritance is only a start: every trial still tests what is placed, and drops it when it no longer
+pays.
 """
 
 from __future__ import annotations
@@ -59,9 +62,16 @@ def _file(name: str) -> str:
 
 
 def start(root: str | Path = ROOT) -> dict[str, list[str]]:
-    """Kind -> the "unit/variant"s its groups are born with: `Selector(start=...)`."""
-    kinds = load(root)["kinds"]
-    return {e.get("name", k): list(e["inherit"]) for k, e in kinds.items() if e.get("inherit")}
+    """Sensor or kind -> the "unit/variant"s it is born with: `Selector(start=...)`. A sensor with a
+    line of its own inherits that; a sensor the record has no line for inherits by its kind."""
+    rec = load(root)
+    out = {
+        e.get("name", k): list(e["inherit"]) for k, e in rec["kinds"].items() if e.get("inherit")
+    }
+    for k, e in rec["sensors"].items():
+        if e.get("inherit"):
+            out[e.get("name", k)] = list(e["inherit"])
+    return out
 
 
 def _rows(paths: list[str | Path]) -> list[dict]:
@@ -100,12 +110,13 @@ def evolve(root: str | Path, runs: list[str | Path], generation: int, date: str)
         inherit = sorted(u for u, c in counts.items() if c > n / 2)
         entry = old.get(_file(kind), {"name": kind, "inherit": [], "generations": []})
         entry["name"] = kind
-        entry["inherit"] = inherit
+        entry["inherit"] = list(inherit)
         entry.setdefault("generations", []).append(
             {
                 "generation": generation,
                 "date": date,
                 "runs": n_runs,
+                "from": [Path(r).parent.name for r in runs],
                 "groups": n,
                 "placed": {u: [c, n] for u, c in sorted(counts.items(), key=lambda x: -x[1])},
                 "inherit": inherit,
@@ -121,13 +132,22 @@ def evolve(root: str | Path, runs: list[str | Path], generation: int, date: str)
         result[kind] = inherit
     for g, s in sensors.items():
         entry = load(root)["sensors"].get(_file(g), {"name": g, "generations": []})
-        entry["name"], entry["kind"] = g, s["kind"]
+        n = s["runs"]
+        inherit = sorted(u for u, c in s["placed"].items() if c > n / 2)
+        entry["name"], entry["kind"], entry["inherit"] = g, s["kind"], list(inherit)
         entry.setdefault("generations", []).append(
             {
                 "generation": generation,
                 "date": date,
-                "runs": s["runs"],
-                "placed": {u: [c, s["runs"]] for u, c in sorted(s["placed"].items())},
+                "runs": n,
+                "placed": {u: [c, n] for u, c in sorted(s["placed"].items())},
+                "inherit": inherit,
+                "why": (
+                    f"inherit what the selector placed on this sensor in more than half of the {n} "
+                    "runs: "
+                    + (", ".join(f"{u} ({s['placed'][u]} of {n})" for u in inherit) or "nothing")
+                    + ". A sensor's own line comes before its kind's."
+                ),
             }
         )
         _write(root, "sensors", g, entry)
@@ -175,6 +195,10 @@ def main(argv: list[str]) -> None:
             last = (entry.get("generations") or [{}])[-1]
             print(f"kind {entry.get('name', kind)}: inherit {entry.get('inherit')}")
             print(f"  why (generation {last.get('generation')}): {last.get('why')}")
+        for name, entry in sorted(rec["sensors"].items()):
+            print(
+                f"sensor {entry.get('name', name)} ({entry.get('kind')}): inherit {entry.get('inherit')}"
+            )
         print("due:")
         for line in due():
             print(f"  {line}")

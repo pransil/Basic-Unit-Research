@@ -1,0 +1,17 @@
+name: level
+inherit: []
+generations:
+- generation: 0
+  date: '2026-12-14'
+  runs: 4
+  from:
+  - 20261214T183525Z-select-events-s0-0fc346
+  groups: 8
+  placed:
+    change/only:
+    - 1
+    - 8
+  inherit: []
+  why: 'inherit what the selector placed on more than half of the 8 groups of kind
+    ''level'' over 4 runs: nothing did. Inheritance is a start only: every trial still
+    tests and may drop it.'

@@ -1,0 +1,14 @@
+name: decoy_0
+generations:
+- generation: 0
+  date: '2026-12-14'
+  runs: 4
+  placed:
+    change/only:
+    - 1
+    - 4
+  inherit: []
+  why: 'inherit what the selector placed on this sensor in more than half of the 4
+    runs: nothing. A sensor''s own line comes before its kind''s.'
+kind: flash
+inherit: []

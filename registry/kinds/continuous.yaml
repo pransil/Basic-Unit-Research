@@ -1,0 +1,23 @@
+name: continuous
+inherit: []
+generations:
+- generation: 0
+  date: '2026-12-14'
+  runs: 4
+  from:
+  - 20261214T183525Z-select-events-s0-0fc346
+  groups: 24
+  placed:
+    change/only:
+    - 5
+    - 24
+    lookup/levels:
+    - 2
+    - 24
+    counts/levels:
+    - 1
+    - 24
+  inherit: []
+  why: 'inherit what the selector placed on more than half of the 24 groups of kind
+    ''continuous'' over 4 runs: nothing did. Inheritance is a start only: every trial
+    still tests and may drop it.'

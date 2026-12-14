@@ -305,8 +305,9 @@ class GroupTool:
 class Selector:
     """Places the GroupTools among `levels.levels` by utility (see the module notes).
 
-    start   inherited: group kind -> ["unit/variant", ...], placed at once on every group of that
-            kind after the warm-up, and weighed at the next trial like everything else"""
+    start   inherited: group name or group kind -> ["unit/variant", ...], placed at once after the
+            warm-up on that group (its own line, if it has one) or on every group of that kind
+            that has none, and weighed at the next trial like everything else"""
 
     def __init__(
         self,
@@ -371,7 +372,8 @@ class Selector:
             tool.prepare(self.kinds, flash)
         for k, tool in self.tools.items():
             for g in tool.groups:
-                for spec in self.start.get(self.kinds.get(g), []):
+                line = self.start[g] if g in self.start else self.start.get(self.kinds.get(g), [])
+                for spec in line:
                     name, _, variant = spec.partition("/")
                     if name == tool.name and variant in tool.variants.get(g, []):
                         self._place(k, g, variant)
