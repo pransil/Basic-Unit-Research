@@ -56,3 +56,16 @@ def test_motif_steps_after_the_first_are_predicted_from_an_early_occurrence():
     inside = (w.step[1:] >= 1) & (w.occurrence[1:] >= 2)
     assert inside.sum() > 50
     assert err[inside].mean() < 0.05
+
+
+def test_its_cost_grows_with_the_symbols_it_has_seen():
+    from basic_units.units.counts import CountModel
+    from basic_units.units.symbols import Symbolizer
+
+    model = CountModel(2, Symbolizer(None, slice(0, 2), bins=5), depth=2)
+    model.step(np.array([0.0, 0.0]))
+    model.step(np.array([1.0, 1.0]))
+    before = model.cost
+    for x in np.linspace(0, 1, 5):
+        model.step(np.array([x, 1 - x]))
+    assert model.cost > before

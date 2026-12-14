@@ -78,11 +78,13 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
     heralds: null       # {proof: 10, loud: 4}: find flashes that announce a change (heralds.py)
   units:                # the new units as tools of the router, by name in `use` (tools.py).
                         # Channels by group name, * allowed; groups the world lacks are skipped
-    lookup: {groups: [retina], history: 4}
+    lookup: {groups: [retina], history: 4, bins: 5}
     counts: {groups: [lamps], depth: 4, bins: 5}
     bank: {groups: ["*"], feed: [lamps, signal_*, cue_*, effect_*, decoy_*], taus: 8, longest: 3000, order: 3}
     change: {groups: [steady, drift, regime, jumps], hazard: 0.002, max_run: 200}
     pairer: {watch: [signal_*, cue_*, effect_*, decoy_*], threshold: 10}
+  select: null          # place the units of `use` that are new units by utility, not by `units`'
+                        # groups (selection.py): {warmup, every, window, min_gain, price, start}
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
   sees_state: true      # learned control: sees the slow unit's state, besides the last errors
