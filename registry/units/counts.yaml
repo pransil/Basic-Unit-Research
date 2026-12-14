@@ -1,0 +1,29 @@
+name: counts
+what: A counting model of symbol sequences (Dirichlet back-off over contexts of depth
+  0 to d), for motifs.
+file: basic_units/units/counts.py
+variants:
+  levels: each channel's rounded levels as its own symbol stream
+  cell: the brightest channel of the group
+suits:
+- the lamps and any channel that repeats short motifs of a few levels
+strengths:
+- Carries most of the router's gain over PR 9 (lamps 0.0315 to 0.0163; blink split
+  0.75 to 0.97; pulse split 0.31 to 0.50; 10 of 10 seeds, experiments/2026-12-14-units-in-router.md).
+- Taking it out gives back the whole gain in mean error (5 of 5 seeds).
+weaknesses:
+- Exact on clean symbols but breaks with lamp noise of 0.1, through the symbolizer
+  (experiments/2026-12-14-new-units.md).
+- Costliest unit in a trial (about 7.75 ms per step on the retina 'levels' alphabet,
+  tuning seed of the selection run); cost grows with depth and alphabet.
+- Without it the pulse split is worse than PR 9 (0.20 vs 0.32); something else is
+  trusted wrongly there. Not looked into.
+evidence:
+- experiments/2026-12-14-new-units.md
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- code_changed: basic_units/units/counts.py
+  sha256: 229b9ec2fe6e065bd94ea5e8e7e3aee60d4ce0388151dcfcbb60928480fe604d
+- code_changed: basic_units/units/symbols.py
+  sha256: 3c4b31a9198f58407f09b0b7b0b17c16af60730158326db3f892d7cf72fb2596
+- note: Noisy lamps, longer motifs than depth 4, or a symbolizer change.

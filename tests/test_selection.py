@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
 from basic_units import models
 from basic_units.levels import Levels
@@ -257,6 +258,7 @@ def small(*more):
     )
 
 
+@pytest.mark.slow  # whole model with a selector: tens of seconds on CPU
 def test_the_full_system_selects_its_units_and_runs():
     cfg = small()
     cfg["world"]["extra"]["events"] = {
@@ -276,6 +278,7 @@ def test_the_full_system_selects_its_units_and_runs():
             assert (first.weights[k, ~level.covers] == 0).all()
 
 
+@pytest.mark.slow  # whole model with a selector: tens of seconds on CPU
 def test_the_full_system_is_the_same_twice_for_one_seed():
     cfg = small("world.steps=400")
     stream = generate(cfg["world"], 1)
@@ -310,3 +313,22 @@ def test_of_two_candidates_that_know_the_same_the_cheaper_joins():
         j.add(y, y + rng.normal(), [same, same])
     assert [c for c, _ in j.forward(0.001, prices=[0.01, 0.0])] == [1]
     assert j.forward(0.001, prices=[0.6, 0.6]) == []  # worth less than it costs
+
+
+@pytest.mark.slow  # whole model with a selector: tens of seconds on CPU
+def test_a_generation_is_born_with_what_the_record_says_its_kinds_inherit(tmp_path):
+    for kind in ("flash", "level", "continuous"):
+        for name in (kind, f"{kind} array"):
+            (tmp_path / "kinds").mkdir(exist_ok=True)
+            entry = {"name": name, "inherit": ["change/only"], "generations": []}
+            (tmp_path / "kinds" / f"{name.replace(' ', '_')}.yaml").write_text(
+                yaml.safe_dump(entry)
+            )
+    cfg = small("world.steps=150", f"levels.select.start={tmp_path}")
+    stream = generate(cfg["world"], 0)
+    seed_everything(0)
+    model = models.build(cfg["model"], cfg, stream.obs.shape[1])
+    online(model, stream.obs)
+    placed = model.slow.first.selector.placements()["change"]
+    assert placed and set(placed.values()) == {"only"}  # every group, from the warm-up on
+    assert set(placed) == set(model.slow.first.selector.kinds)

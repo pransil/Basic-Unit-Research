@@ -25,6 +25,16 @@ at the top of SPEC.md. Runs on an Apple M4 (36 GB); tests run on CPU.
 Single session by default. If several sessions ever work here at once, adopt the worktree-lane
 rules from `pransil/jepa-world-1` (`docs/process/LANES.md`) before starting.
 
+## Planning starts with the record
+
+`registry/` records every unit, kind of channel and sensor: strengths and weaknesses with their
+evidence, what each generation of selection placed and why, and when to look again. At the start of
+planning a milestone or experiment, run `uv run python -m basic_units.registry review` and weigh
+what it lists as due. After an experiment that tests a unit, add what it showed to that unit's
+entry (with the write-up as evidence), and `stamp` once a due retest is done. Placement on channels
+is by utility (`basic_units/selection.py`), never by hand; a new generation is `registry evolve`
+on tuning-seed runs.
+
 ## Commands (from M0)
 
 ```bash

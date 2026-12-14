@@ -1,0 +1,24 @@
+name: change
+what: Bayesian online changepoint detection (Adams and MacKay), one per channel; predicts
+  the mixture over run lengths, and gives a change signal.
+file: basic_units/units/change.py
+variants:
+  only: one detector per channel
+suits:
+- levels that jump and then hold
+strengths:
+- Beats every fixed-rate running mean on its probe (experiments/2026-12-14-new-units.md).
+- Cuts the jumping level's error by two thirds in the router (0.0063 to 0.0020, 10
+  of 10 seeds) and takes 0.97 of its weight.
+weaknesses:
+- Does nothing for the regime, echo and shifting channels in the router (92% of what
+  error is left).
+- About 3.6 ms per step in a trial (O(max_run) per channel per step).
+evidence:
+- experiments/2026-12-14-new-units.md
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- code_changed: basic_units/units/change.py
+  sha256: df27ecf9ff79779030d8650341f77415e8d3f253dc3cc255948e45faea87e12d
+- note: Change signal wired to the router's reset (the first step after a change is
+    1-2% of the shifting excess).

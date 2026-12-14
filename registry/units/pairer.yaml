@@ -1,0 +1,29 @@
+name: pairer
+what: The cue-effect pairer. A hazard unit per ordered pair of flash channels; a pair
+  is accepted once it has saved `threshold` bits on its effect.
+file: basic_units/units/pairer.py
+variants:
+  only: over the flash channels found (selection) or the signals, cues, effects and
+    decoys (hand)
+suits:
+- flash channels
+- cue-effect pairs at any delay
+strengths:
+- Finds every true pair after 7 to 10 effects at delays 30, 300 and 3,000; never accepted
+  a distractor (0 in 12 runs, experiments/2026-12-14-new-units.md).
+- Predicts a cue better than the world's oracle for it (cue excess -0.0113), since
+  that oracle is only an average rate.
+weaknesses:
+- 'In the router, persistence takes the weight on flash channels: 0.96 vs pairer 0.01
+  without the learned gate, 0.22 with it; about 0.004 of the effects'' variance is
+  still left (experiments/2026-12-14-units-in-router.md).'
+- Cost grows with the square of the flash channels watched.
+evidence:
+- experiments/2026-12-14-new-units.md
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- code_changed: basic_units/units/pairer.py
+  sha256: d0453d4a562ff4f23bf2eb66934d13c9936f6cfd107e088d60cf174fb159ac0d
+- code_changed: basic_units/units/hazard.py
+  sha256: 9370690c960a4715218e9fd718090cbf7309829fa64870e7dab30b8f514391aa
+- note: Router trust on flash channels changes (scored in bits, or the gate fixed).

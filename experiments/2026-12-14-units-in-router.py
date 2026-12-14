@@ -224,7 +224,8 @@ def doubt_scores(predicted, doubt, usual, stream: Stream) -> dict[str, float]:
 # ---------------------------------------------------------------- one run
 
 
-def run(job: tuple[str, str, str, int]) -> dict:
+def run(job: tuple[str, str, str, int], after=None) -> dict:
+    """One design on one seed. `after(model)` is called once the stream has been run."""
     name, overrides, world, seed = job
     torch.set_num_threads(1)
     cfg = config(overrides, world)
@@ -252,6 +253,8 @@ def run(job: tuple[str, str, str, int]) -> dict:
             earned[t] = first.control.ahead[:, cs]
         if t >= n // 2:
             total += first.weights
+    if after is not None:
+        after(model)
     out = {"design": name, "world": world, "seed": seed}
     out["ms per step"] = 1000 * (time.perf_counter() - began) / n
     out |= combined.scores_of(predicted, stream) | event_scores(predicted, stream)

@@ -27,6 +27,7 @@ import numpy as np
 import torch
 
 from basic_units import eval as ev
+from basic_units import registry
 from basic_units.heralds import Heralds
 from basic_units.levels import (
     GreedyControl,
@@ -288,7 +289,11 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels | Rest:
         first = Levels(levels, n_obs, "mixture", control, names=use, **sees)
         if c["select"]:
             groups = {g: list(range(s.start, s.stop)) for g, s in layout(cfg["world"]).items()}
-            first.selector = Selector(first, groups, **c["select"])
+            sel = dict(c["select"])
+            if isinstance(sel.get("start"), str):  # "registry", or the path of a record
+                root = registry.ROOT if sel["start"] == "registry" else sel["start"]
+                sel["start"] = registry.start(root)
+            first.selector = Selector(first, groups, **sel)
         if not c["rest"]:
             return first
         more, whole = ["nothing", *c["rest"]], first
