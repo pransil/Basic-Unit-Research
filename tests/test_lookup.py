@@ -84,3 +84,16 @@ def test_lookup_is_near_exact_on_the_ball_after_a_few_bounces():
     preds = np.stack([t.step(o[retina]).mean for o in w.obs])
     late = (preds[300:-1] - w.obs[301:, retina]) ** 2
     assert late.mean() < 1e-6
+
+
+def test_a_channel_of_pure_noise_is_predicted_by_its_overall_mean_in_every_context():
+    rng = np.random.default_rng(5)
+    steps = 3000
+    key = rng.integers(0, 3, steps) / 2  # 3 symbols, no rule
+    noise = rng.normal(0, 1, steps)
+    t = LookupTable(2, Symbolizer(retina=None, lamps=slice(0, 1), bins=3), history=2)
+    preds = np.stack([t.step(np.array([k, x])).mean for k, x in zip(key, noise, strict=True)])
+    late = preds[1500:-1, 1]
+    assert np.abs(late).max() < 0.15  # a context's own mean of ~300 draws would stray to ~0.2
+    err = ((late - noise[1501:]) ** 2).mean()
+    assert err < 1.02

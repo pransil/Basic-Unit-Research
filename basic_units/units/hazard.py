@@ -112,12 +112,15 @@ class HazardUnit:
         return self.chance()
 
     def _match(self) -> int:
-        """The waiting cue that best explains an effect now, removed from the list."""
-        if self._n == 0 or len(self.pending) == 1:
-            return self.pending.pop(0)
+        """The waiting cue that best explains an effect now, removed from the list. With few delays
+        known, the latest cue: taking an older one whose effect never came would teach a delay that
+        is too long, and the mistake feeds on itself."""
+        if self._n < 3 or len(self.pending) == 1:
+            return self.pending.pop()
         mu, sd = self._posterior()
         score = [-((math.log(max(self._t - c, 1)) - mu) ** 2) for c in self.pending]
-        return self.pending.pop(int(np.argmax(score)))
+        best = len(score) - 1 - int(np.argmax(score[::-1]))  # the latest, on a tie
+        return self.pending.pop(best)
 
     def _learn(self, delay: int) -> None:
         log = math.log(max(delay, 1))

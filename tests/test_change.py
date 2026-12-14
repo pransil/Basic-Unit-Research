@@ -72,3 +72,14 @@ def test_it_tracks_a_jumping_level_better_than_a_running_mean():
         sq_det.append((p.mean[0] - w.level[t + 1]) ** 2)
         sq_mean.append((mean - w.level[t + 1]) ** 2)
     assert np.mean(sq_det) < 0.5 * np.mean(sq_mean)
+
+
+def test_a_new_regime_starts_near_the_last_level_so_jumps_far_from_zero_are_caught():
+    rng = np.random.default_rng(6)
+    xs = np.concatenate([np.full(300, 20.0), np.full(30, 21.0)]) + rng.normal(0, 0.3, 330)
+    det = ChangeDetector(1, hazard=1 / 500)
+    runs = []
+    for x in xs:
+        det.step(np.array([x]))
+        runs.append(det.run_length())
+    assert runs[310] < 15  # the jump at 300 was found

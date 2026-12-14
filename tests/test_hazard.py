@@ -73,3 +73,10 @@ def test_its_bits_on_the_effect_come_close_to_the_oracle():
 
     base, ours, best = bits(np.full(len(p), rate)), bits(p), bits(w.chance[:, 1])
     assert base - ours > 0.8 * (base - best)
+
+
+def test_an_omitted_effect_does_not_teach_a_delay_to_an_older_cue():
+    w = delays(40000, [30.0], seed=0, omit=0.3)  # matched oldest-first, this seed learned ~100
+    unit = HazardUnit(cue=0, effect=1)
+    feed(unit, w.obs)
+    assert unit.expects()[0] == pytest.approx(30, rel=0.1)
