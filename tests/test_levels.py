@@ -428,3 +428,35 @@ def test_a_fast_unit_can_correct_the_levels_without_changing_them(model, gate):
         inner.append(both.slow_prediction)
     assert np.allclose(inner, alone)
     assert both.writes > 0 and "weight/full" in both.stats()
+
+
+# ---------------------------------------------------------------- tools that cover some channels
+
+
+class Partial(Fixed):
+    """A tool that says something about some channels only."""
+
+    def __init__(self, value, covers):
+        super().__init__(value)
+        self.covers = np.asarray(covers, bool)
+
+
+def test_learned_control_gives_no_weight_where_a_level_says_nothing():
+    seed_everything(0)
+    control = LearnedControl(2, 2, 3, "mixture", hidden=8, lr=0.02)
+    control.cover = np.array([[True, True], [True, False]])
+    w = control.value(np.zeros(3))
+    assert np.allclose(w, [[0.5, 1.0], [0.5, 0.0]])
+
+
+def test_what_a_level_does_not_cover_is_not_counted_as_its_error():
+    from basic_units.trust import TrustControl
+
+    levels = [Fixed([1.0, 1.0]), Partial([0.0, 0.0], [True, False])]
+    trust = TrustControl(2, 2, memory=500, hold=50, tails=[2, 100])
+    both = Levels(levels, 2, "mixture", trust)
+    assert np.array_equal(trust.cover, [[True, True], [True, False]])
+    for _ in range(3):
+        both.step(np.array([1.0, 7.0]))
+    assert both._errors[1, 1] == 0 and both._errors[0, 1] != 0
+    assert both.weights[1, 1] == 0

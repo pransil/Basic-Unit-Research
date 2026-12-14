@@ -9,10 +9,11 @@ from functools import cache
 
 import numpy as np
 
-from basic_units.world.extra import MEAN, extra_channels
+from basic_units.world.events import event_channels, event_names
+from basic_units.world.extra import MEAN, NAMES, extra_channels
 from basic_units.world.motifs import IDLE, MOTIF_NAMES, ONE_OFF, Rules, State
 from basic_units.world.oracle import expected_next
-from basic_units.world.shift import shift_channels
+from basic_units.world.shift import SHIFTING, SIGNALS, shift_channels
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,8 @@ def generate(cfg: dict, seed: int) -> Stream:
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
     extra = extra_channels(cfg["extra"], truth[:, State._fields.index("context")], static, more)
     extra |= shift_channels(cfg["extra"]["shift"], len(states), more)
+    if cfg["extra"]["events"]:  # spawned only when on, so worlds without it stay as they were
+        extra |= event_channels(cfg["extra"]["events"], len(states), more.spawn(1)[0])
     oracle = np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)])
     ignorant = np.concatenate([no_motifs, np.zeros_like(static)], axis=1)
     return Stream(
@@ -118,3 +121,19 @@ def generate(cfg: dict, seed: int) -> Stream:
         split=rules.split,
         needed={"noise": np.full(len(states), MEAN)} | {n: c.needed for n, c in extra.items()},
     )
+
+
+def layout(cfg: dict) -> dict[str, slice]:
+    """The channel groups that `generate` gives for a `world` config, without making the stream."""
+    n_signal = cfg["n_cells"] + cfg["n_lamps"]
+    n_obs = n_signal + cfg["n_noise"]
+    extra = [name for name in NAMES if cfg["extra"][name]]
+    if cfg["extra"]["shift"]:
+        extra += [*SHIFTING, *SIGNALS]
+    extra += event_names(cfg["extra"]["events"])
+    return {
+        "retina": slice(0, cfg["n_cells"]),
+        "lamps": slice(cfg["n_cells"], n_signal),
+        "noise": slice(n_signal, n_obs),
+        **{name: slice(n_obs + i, n_obs + i + 1) for i, name in enumerate(extra)},
+    }

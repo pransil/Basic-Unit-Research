@@ -10,6 +10,9 @@ mix, stack                   levels of rising complexity, combined by their trac
 mix_learned, stack_learned   the same, with the weights set by a small network
 greedy, greedy_learned       levels added one at a time, each where it helps most (levels.py)
 combined, combined_learned   a mixture whose trust in each level can move in a few steps (trust.py)
+
+Any of these may have the new units among its levels (tools.py): lookup, counts, bank, change,
+pairer. Each says something about some channels only, and gets no weight on the others.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from basic_units.levels import (
     RecordControl,
     RunningAverage,
 )
+from basic_units.tools import UNITS, make_unit_tool
 from basic_units.trust import Nothing, OwnHistory, Rest, TrustControl
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
@@ -40,6 +44,7 @@ from basic_units.units.gate import LearnedGate, ReliabilityGate, RunningMean
 from basic_units.units.precision import Precision
 from basic_units.units.slow import SlowUnit
 from basic_units.utils.runs import runs_root
+from basic_units.world.generator import layout
 
 
 class FastSlow:
@@ -221,6 +226,9 @@ def _slow(cfg: dict, n_obs: int, **changes) -> SlowUnit:
 
 def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
     c = cfg["levels"]
+    groups = layout(cfg["world"]) if set(use) & set(UNITS) else {}
+    if groups and max(g.stop for g in groups.values()) != n_obs:
+        raise ValueError("the world in the config does not have the channels of the stream")
 
     def own_history(**kind) -> OwnHistory:
         tool = OwnHistory(n_obs, c["order"], cfg["linear_ar"]["ridge"], **kind)
@@ -237,7 +245,7 @@ def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
         "linear": lambda: ev.LinearAR(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
         "small": lambda: _slow(cfg, n_obs, hidden=c["small_hidden"]),
         "full": lambda: _slow(cfg, n_obs),
-    }
+    } | {name: (lambda name=name: make_unit_tool(name, cfg, groups, n_obs)) for name in UNITS}
     if unknown := set(use) - set(make):
         raise ValueError(f"unknown level {sorted(unknown)} (known: {list(make)})")
     # the full unit is made first, so its random start does not depend on the other levels
