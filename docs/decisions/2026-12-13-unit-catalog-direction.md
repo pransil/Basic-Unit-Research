@@ -17,4 +17,9 @@ Performance comes before biological plausibility. Units that build in known phys
 if a device that works in the real world (a robot) would do better by building in what we know about real physics,
 do the same here. Examples given: the trajectory of a mass in gravity, f = ma, friction, levers and other rules of
 kinematics. The user asked whether this is practical, what work exists, and whether it should be a separate
-project. The answer is in the project thread; nothing about it is decided yet.
+project.
+
+**Decided by the user on 2026-12-13: a separate project.** Physics-based units (state from perception, a small
+library of laws, online fitting of parameters such as g, mass and friction, learned tools on the residual) go into a
+new project with a richer simulator, kept apart from this repo. Options offered: here with a Newtonian world layer;
+here after the contract and router work (recommended); a separate project (chosen).
