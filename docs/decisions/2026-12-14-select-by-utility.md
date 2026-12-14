@@ -13,9 +13,13 @@ first-hand). SPEC.md is unchanged.
 
 ## The format of the record
 
-Asked on a decision card (YAML files in the repo, SQLite, or both; YAML recommended, since a diff of a generation then
-shows what changed and why, and the record is small). **Not answered yet**; built as YAML under `registry/` on the
-recommendation. Easy to change: `basic_units/registry.py` is the only reader and writer.
+Asked on a decision card (YAML files in the repo, SQLite, or both). The user then asked which design best serves a
+record consulted often (every planning of next steps, architecture change and choice of tests), and agreed ("Yes, do
+it") to: **YAML in git is the record** (reviewed in the PR with the code and write-up behind each change; retest
+conditions tied to code hashes; read directly by planning sessions); **query commands** on top (`due`, `kind`,
+`history`, `find`, `since`); per-trial detail stays in run directories; **a SQLite index, built from the YAML and the
+runs on demand, only when cross-run questions need it**. Switch the source of truth to a database only if several
+sessions write at once or entries reach the thousands.
 
 ## Choices made in this thread, not by the user
 

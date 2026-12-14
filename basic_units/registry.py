@@ -1,8 +1,14 @@
 """The record of kinds of channel, sensors and units: what each is good for, what was decided and
 why, and when to look again.
 
-    uv run python -m basic_units.registry review              # what is due for a look
+    uv run python -m basic_units.registry review              # everything, at the start of planning
+    uv run python -m basic_units.registry due                 # what is due for a look
+    uv run python -m basic_units.registry kind <kind>         # e.g. flash: what it and its sensors get
+    uv run python -m basic_units.registry history <sensor>    # every generation of one sensor
+    uv run python -m basic_units.registry find <text>         # units whose notes mention it
+    uv run python -m basic_units.registry since <gen>         # inheritance gained or lost since
     uv run python -m basic_units.registry evolve <gen> <results.json> ...
+    uv run python -m basic_units.registry stamp               # after a due retest is done
 
 The record is YAML under `registry/` (one file per entry, so a diff shows what a generation changed):
 
@@ -186,28 +192,105 @@ def stamp(root: str | Path = ROOT) -> None:
         _write(root, "units", name, entry)
 
 
-def main(argv: list[str]) -> None:
-    if not argv or argv[0] not in ("review", "evolve", "stamp"):
+def kind(root: str | Path, name: str) -> dict:
+    """A kind of channel: what it inherits, what its sensors inherit, and the last generation's counts."""
+    rec = load(root)
+    entry = rec["kinds"].get(_file(name), {})
+    last = (entry.get("generations") or [{}])[-1]
+    sensors = {
+        e.get("name", k): list(e.get("inherit") or [])
+        for k, e in sorted(rec["sensors"].items())
+        if e.get("kind") == name
+    }
+    return {"inherit": list(entry.get("inherit") or []), "sensors": sensors,
+            "placed": last.get("placed", {}), "why": last.get("why")}  # fmt: skip
+
+
+def history(root: str | Path, sensor: str) -> list[dict]:
+    """A sensor's generations, oldest first: what was placed on it, what it inherited, and why."""
+    entry = load(root)["sensors"].get(_file(sensor), {})
+    return sorted(entry.get("generations") or [], key=lambda g: g["generation"])
+
+
+def _texts(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
+def find(root: str | Path, text: str) -> list[tuple[str, str, str]]:
+    """(unit, field, line) for every line of a unit's what, suits, strengths, weaknesses or
+    retest_when notes that contains `text`, case ignored."""
+    out = []
+    for name, entry in sorted(load(root)["units"].items()):
+        for field in ("what", "suits", "strengths", "weaknesses", "retest_when"):
+            for line in _texts(entry.get(field)):
+                if text.lower() in line.lower() and not line.startswith(("basic_units/", "/")):
+                    out.append((name, field, line))
+    return out
+
+
+def since(root: str | Path, generation: int) -> list[str]:
+    """What kinds and sensors gained or lost in their inheritance after `generation`."""
+    rec = load(root)
+    out = []
+    for part, label in (("kinds", "kind"), ("sensors", "sensor")):
+        for key, entry in sorted(rec[part].items()):
+            then = [g for g in entry.get("generations") or [] if g["generation"] == generation]
+            before = set(then[-1].get("inherit") or []) if then else set()
+            now = set(entry.get("inherit") or [])
+            name = entry.get("name", key)
+            out += [f"{label} {name}: gained {u}" for u in sorted(now - before)]
+            out += [f"{label} {name}: lost {u}" for u in sorted(before - now)]
+    return out
+
+
+def main(argv: list[str], root: str | Path = ROOT) -> None:
+    commands = ("review", "evolve", "stamp", "due", "kind", "history", "find", "since")
+    if not argv or argv[0] not in commands:
         sys.exit(__doc__)
-    if argv[0] == "review":
-        rec = load()
-        for kind, entry in sorted(rec["kinds"].items()):
+    cmd, args = argv[0], argv[1:]
+    if cmd == "review":
+        rec = load(root)
+        for name, entry in sorted(rec["kinds"].items()):
             last = (entry.get("generations") or [{}])[-1]
-            print(f"kind {entry.get('name', kind)}: inherit {entry.get('inherit')}")
+            print(f"kind {entry.get('name', name)}: inherit {entry.get('inherit')}")
             print(f"  why (generation {last.get('generation')}): {last.get('why')}")
         for name, entry in sorted(rec["sensors"].items()):
             print(
                 f"sensor {entry.get('name', name)} ({entry.get('kind')}): inherit {entry.get('inherit')}"
             )
         print("due:")
-        for line in due():
+        for line in due(root):
             print(f"  {line}")
-    elif argv[0] == "evolve":
+    elif cmd == "due":
+        print("\n".join(due(root)))
+    elif cmd == "kind":
+        out = kind(root, " ".join(args))
+        print(f"inherit {out['inherit']}  ({out['why']})")
+        for sensor, inherit in out["sensors"].items():
+            print(f"  sensor {sensor}: inherit {inherit}")
+        for unit, (count, total) in out["placed"].items():
+            print(f"  placed {unit}: {count} of {total} groups")
+    elif cmd == "history":
+        for g in history(root, args[0]):
+            print(f"generation {g['generation']} ({g['date']}): placed {g['placed']}")
+            print(f"  inherit {g.get('inherit')}: {g.get('why')}")
+    elif cmd == "find":
+        for unit, field, line in find(root, " ".join(args)):
+            print(f"{unit} {field}: {line}")
+    elif cmd == "since":
+        print("\n".join(since(root, int(args[0]))) or "no change")
+    elif cmd == "evolve":
         from datetime import date
 
-        print(evolve(ROOT, argv[2:], int(argv[1]), date.today().isoformat()))
+        print(evolve(root, args[1:], int(args[0]), date.today().isoformat()))
     else:
-        stamp()
+        stamp(root)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,17 @@ and dropped when they stop paying. Generation runs use tuning seeds only, never 
 scored on.
 
 ```bash
-uv run python -m basic_units.registry review                        # at the start of planning
+uv run python -m basic_units.registry review              # everything, at the start of planning
+uv run python -m basic_units.registry due                 # what is due for a look
+uv run python -m basic_units.registry kind flash          # what a kind and its sensors inherit
+uv run python -m basic_units.registry history lamps       # every generation of one sensor
+uv run python -m basic_units.registry find noise          # units whose notes mention it
+uv run python -m basic_units.registry since 0             # inheritance gained or lost since
 uv run python -m basic_units.registry evolve <generation> <results.json> ...
-uv run python -m basic_units.registry stamp                         # after a due retest is done
+uv run python -m basic_units.registry stamp               # after a due retest is done
 ```
+
+Detail per trial (every candidate's gain) stays in the run directories, outside git; the record keeps
+summaries and names the runs they came from. When cross-run questions outgrow these commands, the
+plan is a SQLite index built from the record and the runs on demand (never edited by hand), with the
+YAML staying the record (`docs/decisions/2026-12-14-select-by-utility.md`).
