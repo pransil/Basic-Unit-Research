@@ -1,0 +1,14 @@
+# Best design so far (experiments/2026-12-13-combined.md): trust in every tool that can move within a
+# few steps, flashes that announce a change, a second round of simple tools on what is left, and a
+# fast unit. On the world of shift.yaml.
+base: shift.yaml
+model: combined_learned
+levels:
+  use: [persistence, mean, sequence, seeker, linear, full]
+  rest: [mean, sequence, seeker, linear]
+  trust:
+    heralds: {proof: 10, loud: 4}
+  fast: learned
+fast:
+  key_window: 6
+  temp: 0.3

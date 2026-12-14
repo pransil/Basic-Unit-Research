@@ -12,6 +12,7 @@ import numpy as np
 from basic_units.world.extra import MEAN, extra_channels
 from basic_units.world.motifs import IDLE, MOTIF_NAMES, ONE_OFF, Rules, State
 from basic_units.world.oracle import expected_next
+from basic_units.world.shift import shift_channels
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ def generate(cfg: dict, seed: int) -> Stream:
     truth = np.array(states, dtype=np.int64)
     n_signal, n_obs = rules.n_signal, rules.n_signal + rules.n_noise
     extra = extra_channels(cfg["extra"], truth[:, State._fields.index("context")], static, more)
+    extra |= shift_channels(cfg["extra"]["shift"], len(states), more)
     oracle = np.stack([foresee(rules_at(t + 1), s) for t, s in enumerate(states)])
     ignorant = np.concatenate([no_motifs, np.zeros_like(static)], axis=1)
     return Stream(

@@ -58,18 +58,27 @@ gate:                   # SPEC §4.3
 levels:                 # for mix, stack and greedy: an experiment, not in the SPEC (levels.py)
   use: [persistence, mean, linear, small, full]  # in the order of a stack, simplest first
   mean_rate: 0.002      # averaging rate of "mean"
-  order: 8              # steps that "linear" looks back
+  order: 8              # steps that "linear", "sequence" and "seeker" look back
+  focus: true           # combined: "sequence" and "seeker" learn where they are trusted
   small_hidden: 16      # units of "small"; "full" is the slow unit above
   taus: [1, 10, 100, 1000]  # time scales of the track record, in steps
   temp: 0.5             # of the weights: lower = the best level takes all
   lam: 0.0              # price of compute, in log error for the costliest level
   fast: null            # null | reliability | learned: gate of a fast unit on top of the levels
+  rest: null            # combined: levels that learn what the first round got wrong
+  rounds: 1             # combined: how many more rounds, each on what is left by then
   check: 500            # greedy: steps between changes to the levels in use
   margin: 0.05          # greedy: smallest fall in log error worth a change
   memory: 1000          # greedy: averaging time of the errors it compares, in steps
   importance: null      # greedy: one number per channel; divides the price. null = all equal
+  trust:                # combined (trust.py)
+    memory: 500         # steps over which a level's usual error is learned, while it is trusted
+    hold: 50            # first guess of how many steps a level stays the right one
+    tails: [2, 5, 100]  # how little an outlier may say (degrees of freedom); the best is learned
+    heralds: null       # {proof: 10, loud: 4}: find flashes that announce a change (heralds.py)
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
+  sees_state: true      # learned control: sees the slow unit's state, besides the last errors
 
 cache_slow: false       # reuse recorded slow-unit runs; the numbers are the same, only faster
 
@@ -87,6 +96,8 @@ world:                  # SPEC §3
     drift: null         # slope per step
     echo: null          # true = on
     regime: null        # mean steps per regime
+    shift: null         # part sequence, part chance, in changing shares (world/shift.py):
+                        # {hold: 300, shares: [0.05, 0.95], lag: 40, lag_spread: 0.1}
   motifs:               # §9.1, decided: docs/decisions/2026-12-12-motif-set.md
                         # mean_gap = mean steps from onset to onset; null = motif off
                         # start = first step at which the motif may begin
