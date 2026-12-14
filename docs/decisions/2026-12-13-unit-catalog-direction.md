@@ -22,4 +22,4 @@ project.
 **Decided by the user on 2026-12-13: a separate project.** Physics-based units (state from perception, a small
 library of laws, online fitting of parameters such as g, mass and friction, learned tools on the residual) go into a
 new project with a richer simulator, kept apart from this repo. Options offered: here with a Newtonian world layer;
-here after the contract and router work (recommended); a separate project (chosen).
+here after the contract and router work (recommended); a separate project (chosen). Separate for now; the two may be combined later.
