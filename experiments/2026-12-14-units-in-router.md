@@ -9,7 +9,7 @@ system), `configs/combined.yaml` (PR 9).
 
 1. **The full system has a lower mean error than the PR 9 design in all four worlds, on 10 of 10 unseen seeds in each**:
    0.0288 against 0.0305 in the shift world, 0.0304 against 0.0322 in the new events world, 0.0170 against 0.0188 in the
-   world of `levels.yaml`, 0.0061 against 0.0105 in that of phase 1. In the shift-world variations: VARIATIONS.
+   world of `levels.yaml`, 0.0061 against 0.0105 in that of phase 1. In all five variations of the shift world it is lower on 5 of 5 seeds.
 2. **Most of the gain is the counting model, on the lamps.** Taking it out gives back the whole gain in mean error (5 of
    5 seeds). Blink split 0.75 to 0.97, pulse split 0.31 to 0.50. The lookup table makes the ball exact (kick 0.99 to
    1.00). The pairer and the decay bank halve the error on the effects, and the change detector cuts that on the jumping
@@ -32,7 +32,10 @@ system), `configs/combined.yaml` (PR 9).
      although the pairer alone is at the oracle there and persistence is the worst tool (seed 0, 20,000 steps). In the
      full design the learned gate moves part of that to the pairer (0.22), and the error on the effects halves, but
      about 0.004 of the effects' variance is still left that the pairer alone does not leave.
-5. **Pick-up speed**: PICKUP.
+5. **Pick-up speed is about as in PR 12**, once the decay bank counts as a mean in the chance phase (where it
+   predicts about the mean): the right tools hold half the weight within a median of 1.4 to 4 steps on the shifting
+   channels and 1 to 2 on regime. Counted strictly, the move to chance looks 3 to 9 times slower (10 to 15 steps),
+   because the bank takes a third of the weight there, but the error after a change is the same as PR 9's.
 6. Cost: about 1.1 times the time per step of PR 9 (9.3 against 8.6 ms on the phase-1 world, 9.7 against 8.5 on
    `levels.yaml`; 4 cloud CPUs, 4 runs at once).
 
@@ -121,7 +124,20 @@ Events world, seeds 500 to 504. Excess error; split scores.
 
 ### Variations of the shift world
 
-VARIATIONS_TABLE
+Seeds 510 to 514, one setting of the shift world changed, as in PR 9. Mean excess error over PR 9's groups, the three
+shifting channels, and the lamps.
+
+| One thing changed | mean: PR 9 | full | seeds | shifting: PR 9 | full | lamps: PR 9 | full |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| phases of 100 steps, not 300 | 0.0333 | **0.0314** | 5 of 5 | 0.060 | 0.059 | 0.0331 | 0.0169 |
+| phases of 1,500 steps | 0.0248 | **0.0228** | 5 of 5 | 0.031 | 0.029 | 0.0307 | 0.0177 |
+| 80% against 20%, not 95% against 5% | 0.0268 | **0.0249** | 5 of 5 | 0.041 | 0.040 | 0.0330 | 0.0161 |
+| lag spread 40%, not 10% | 0.0281 | **0.0265** | 5 of 5 | 0.043 | 0.043 | 0.0330 | 0.0167 |
+| lag 200, not 40 | 0.0285 | **0.0267** | 5 of 5 | 0.043 | 0.043 | 0.0337 | 0.0166 |
+
+The PR 9 numbers agree with PR 9's write-up (0.033, 0.025, 0.027, 0.028, 0.028). The gain is the lamps every time; the
+shifting channels move by 0.002 at most. Luck against mistake falls from 0.71 to 0.65-0.67 in each, as in the main
+world.
 
 ## Weak spots of the router, with the units in
 
@@ -197,7 +213,33 @@ variance p(1 - p) is honest and persistence has none.
 
 ## Pick-up speed
 
-PICKUP_TABLE
+The PR 12 measurement again, seeds 500 to 504, shift world. Median steps until the right tools hold half the weight
+(mean over seeds). "Bank as mean": the decay bank also counts as right in the chance phase. The change detector counts as
+right while regime holds still. The PR 9 column reproduces PR 12's numbers.
+
+| Channel, change | PR 9, used | full, used | full, used, bank as mean | PR 9, earned | full, earned, bank as mean |
+| --- | --- | --- | --- | --- | --- |
+| regime, hold to echo | 1.0 | 1.0 | 1.0 | 1.2 | 1.2 |
+| regime, echo to hold | 1.9 | 2.2 | 2.2 | 1.7 | 1.3 |
+| shift_free, to sequence | 4.1 | 4.0 | 4.0 | 1.1 | 2.9 |
+| shift_free, to chance | 3.4 | 10.5 | 3.6 | 17 | 8.5 |
+| shift_now, to sequence | 1.5 | 2.8 | 2.8 | 0.8 | 2.1 |
+| shift_now, to chance | 1.2 | 11.3 | 1.4 | 16 | 6.2 |
+| shift_later, to sequence | 2.0 | 2.6 | 2.6 | 0.4 | 1.5 |
+| shift_later, to chance | 3.5 | 14.6 | 3.5 | 13 | 6.0 |
+
+Share of weight on the right tools, shift_free, by steps since the change ("used"):
+
+| | 0 | 1-2 | 3-5 | 6-11 | 12-24 | 25-59 | 60-149 | 150-299 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| to sequence, PR 9 | 0.33 | 0.38 | 0.50 | 0.76 | 0.95 | 0.94 | 0.91 | 0.86 |
+| to sequence, full | 0.32 | 0.37 | 0.48 | 0.74 | 0.94 | 0.92 | 0.87 | 0.78 |
+| to chance, PR 9 | 0.02 | 0.28 | 0.48 | 0.58 | 0.66 | 0.72 | 0.75 | 0.78 |
+| to chance, full, bank as mean | 0.02 | 0.29 | 0.50 | 0.60 | 0.68 | 0.74 | 0.76 | 0.79 |
+
+- With the units in, weight moves as fast as before; the earned trust alone moves to chance about twice as fast, since
+  the bank is a second tool that is right there.
+- Going back to the sequence, earned trust is 1 to 2 steps slower than in PR 9. The weight that is used is not.
 
 ## Limits
 
@@ -241,4 +283,5 @@ Runs, in `~/devel/basic-units/runs/` (copies of each `results.json` in the proje
 | world of `levels.yaml` | `20261214T052226Z-units-router-levels-s500-b33d99` |
 | world of phase 1 | `20261214T060006Z-units-router-phase1-s500-9a0fb4` |
 | one unit out | `20261214T070959Z-units-router-events-s500-9957a6` |
-RUNS_MORE
+| variations (table order) | `20261214T073621Z-units-router-shift-s510-fac54c`, `20261214T080220Z-units-router-shift-s510-d60941`, `20261214T082943Z-units-router-shift-s510-6d3faa`, `20261214T085541Z-units-router-shift-s510-224b13`, `20261214T092149Z-units-router-shift-s510-41f227` |
+| pick-up | `20261214T093945Z-units-router-shift-s500-3c7f32` (the full system on seeds 500-504 again: same numbers as in the shift-world run) |
