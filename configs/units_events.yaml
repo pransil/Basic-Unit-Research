@@ -1,0 +1,5 @@
+# configs/units.yaml on the world of configs/events.yaml.
+base: units.yaml
+world:
+  extra:
+    events: {means: [30, 300], spread: 0.3, omit: 0.3, decoys: 2, jump_every: 500, jump: 1.0, jump_noise: 0.5}

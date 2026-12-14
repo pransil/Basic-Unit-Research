@@ -1,0 +1,7 @@
+# The design of configs/combined.yaml (PR 9), on the shift world plus channels made for the new units:
+# two cue-effect pairs with delays of 30 and 300 steps (30% of effects never come), two decoys that
+# flash at random, and a level that jumps (world/events.py). experiments/2026-12-14-units-in-router.md.
+base: combined.yaml
+world:
+  extra:
+    events: {means: [30, 300], spread: 0.3, omit: 0.3, decoys: 2, jump_every: 500, jump: 1.0, jump_noise: 0.5}

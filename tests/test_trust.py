@@ -380,3 +380,24 @@ def test_a_learned_gate_starts_from_the_trust_that_was_earned():
         seed_everything(0)
         outs.append(online(models.build(model, cfg, stream.obs.shape[1]), stream.obs))
     assert np.allclose(*outs, atol=1e-5)
+
+
+# ---------------------------------------------------------------- tools that cover some channels
+
+
+def test_a_tool_gets_no_trust_on_a_channel_it_does_not_cover():
+    cover = np.array([[True, True], [True, False]])  # tool 1 says nothing about channel 1
+    c = control(2, 2, cover=cover)
+    assert np.allclose(c.value(None), [[0.5, 1.0], [0.5, 0.0]])
+    w = feed(c, np.random.default_rng(0).normal(size=(200, 2, 2)) * [[1.0, 1.0], [0.1, 9.0]])
+    assert (w[:, 1, 1] == 0).all() and np.allclose(w.sum(1), 1)
+    assert w[-1, 1, 0] > 0.9  # where it does cover, it can win
+
+
+def test_an_error_on_a_channel_a_tool_does_not_cover_changes_nothing():
+    cover = np.array([[True, True], [True, False]])
+    a, b = control(2, 2, cover=cover), control(2, 2, cover=cover)
+    errors = np.random.default_rng(0).normal(size=(100, 2, 2))
+    wild = errors.copy()
+    wild[:, 1, 1] = 1e3
+    assert np.allclose(feed(a, errors), feed(b, wild))

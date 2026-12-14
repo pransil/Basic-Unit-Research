@@ -1,0 +1,7 @@
+# The design of configs/combined.yaml (PR 9) with the six new units of PR 11 among the tools of its
+# first round: lookup table, counting model, decay bank, change detector, and the pairer, which holds
+# a hazard unit per pair of flash channels. Settings per unit: levels.units in base.yaml.
+# experiments/2026-12-14-units-in-router.md.
+base: combined.yaml
+levels:
+  use: [persistence, mean, sequence, seeker, linear, full, lookup, counts, bank, change, pairer]

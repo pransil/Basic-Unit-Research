@@ -154,6 +154,8 @@ class TrustControl:
              its own errors best, per channel
     gate     optional LearnedControl: a small network that can shift the trust by context
     heralds  optional: finds flashes that announce a change (heralds.py)
+    cover    optional, tool by channel: False where a tool says nothing (tools.py). It never gets
+             trust there, and its error there is not heard
     """
 
     def __init__(
@@ -165,15 +167,15 @@ class TrustControl:
         tails: list[float],
         gate: LearnedControl | None = None,
         heralds: Heralds | None = None,
+        cover: np.ndarray | None = None,
     ):
         shape = (n_tools, n_obs)
         self.memory, self.hold, self.gate, self.heralds = memory, hold, gate, heralds
         self._tails = np.array(tails, float)[:, None, None]
         self.on = np.ones(n_tools, dtype=bool)
-        self.trust = np.full(shape, 1 / n_tools)  # in hindsight: after the last error was seen
         self.surprise = np.zeros(n_obs)  # from 0 to 1: how unusual the last error was
+        self.cover = np.ones(shape, dtype=bool) if cover is None else cover  # sets the trust
         self._pairs: np.ndarray | None = None
-        self.ahead = self.trust.copy()  # for the next step, before its error is seen
         self._square = np.zeros((len(tails), *shape))  # tail, tool, channel
         self._fit, self._count = np.zeros_like(self._square), np.zeros(shape)
         self._scale = np.ones(n_obs)
@@ -182,6 +184,20 @@ class TrustControl:
         )[:, None, None]
         self._moves = np.zeros((n_tools, n_tools, n_obs))  # from, to: how often it happened
         self._time = np.zeros(shape)  # steps spent with each tool
+
+    @property
+    def cover(self) -> np.ndarray:
+        return self._cover
+
+    @cover.setter
+    def cover(self, value) -> None:
+        """Before the first step only: trust starts equal among the tools that cover a channel."""
+        value = np.asarray(value, bool)
+        if value.shape != (len(self.on), len(self.surprise)) or not value.any(0).all():
+            raise ValueError("cover: one row per tool, and every channel needs a tool")
+        self._cover = value
+        self.trust = value / value.sum(0)  # in hindsight: after the last error was seen
+        self.ahead = self.trust.copy()  # for the next step, before its error is seen
 
     def _sizes(self) -> np.ndarray:
         """Usual squared error per tail, tool and channel. The first guess, the usual error of the
@@ -205,14 +221,20 @@ class TrustControl:
     def _follows(self) -> np.ndarray:
         """From, to: which tool comes next when one stops being right. Zero on the diagonal."""
         n = len(self.on)
-        to = (self._moves + 1 / n) * (1 - np.eye(n))[:, :, None] * self.on[None, :, None]
+        to = (self._moves + 1 / n) * (1 - np.eye(n))[:, :, None] * self._usable()[None]
         return to / np.maximum(to.sum(1, keepdims=True), 1e-300)
+
+    def _usable(self) -> np.ndarray:
+        """Tool by channel: switched on, and covering the channel."""
+        return self.on[:, None] & self.cover
 
     def _joint(self) -> np.ndarray:
         """From, to: the chance of every pair for the last step and the next one."""
         leave = self.leaves() if len(self.on) > 1 else np.zeros_like(self.trust)
+        follows = self._follows()
+        leave = leave * (follows.sum(1) > 0)  # with no other tool for the channel, nothing changes
         stay = np.eye(len(self.on))[:, :, None] * (self.trust * (1 - leave))[:, None]
-        return stay + (self.trust * leave)[:, None] * self._follows()
+        return stay + (self.trust * leave)[:, None] * follows
 
     def observe(self, parts, target, without, errors, scale) -> None:
         """The errors that every tool made on its own, tool by channel, have come in."""
@@ -223,10 +245,11 @@ class TrustControl:
         every = -(tails + 1) / 2 * np.log1p(square / (tails * sizes)) - np.log(sizes) / 2
         every += self._norm
         fits = self._best(every)
+        heard = np.where(self._usable(), fits, -np.inf)  # what a tool did not cover is not heard
         ahead = self._joint() if self._pairs is None else self._pairs
         expected, came = (ahead.sum(0) * self._best(sizes)).sum(0), (ahead.sum(0) * square).sum(0)
         self.surprise = came / (came + 10 * expected)
-        joint = ahead * np.exp(fits - fits.max(0))[None]
+        joint = ahead * np.exp(heard - heard.max(0))[None]
         joint /= joint.sum((0, 1))
         self.trust = joint.sum(0)
         stays = np.eye(len(self.on), dtype=bool)
@@ -241,11 +264,11 @@ class TrustControl:
         self._count = self._count * fade + self.trust
 
     def value(self, features: np.ndarray | None) -> np.ndarray:
-        self.trust = self.trust * self.on[:, None]
+        self.trust = self.trust * self._usable()
         self.trust /= self.trust.sum(0)
         self._pairs = self._joint()  # kept: the next error is weighed against it
         self.ahead = self._pairs.sum(0)
         if self.gate is None:
             return self.ahead
-        self.gate.on = self.on
+        self.gate.on, self.gate.cover = self.on, self.cover
         return self.gate.value(features, np.log(self.ahead + 1e-9))

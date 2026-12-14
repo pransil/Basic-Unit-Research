@@ -110,6 +110,7 @@ class LearnedControl(nn.Module):
         self.net = nn.Sequential(nn.Linear(n_features, hidden), nn.Tanh(), last)
         self.shape, self.structure = (n_levels, n_obs), structure
         self.on = np.ones(n_levels, dtype=bool)
+        self.cover = np.ones(self.shape, dtype=bool)  # False where a level says nothing
         self._optimiser = torch.optim.Adam(self.parameters(), lr=lr)
 
     def value(self, features: np.ndarray, prior: np.ndarray | None = None) -> np.ndarray:
@@ -117,7 +118,7 @@ class LearnedControl(nn.Module):
         logits = self.net(torch.tensor(features, dtype=torch.float32)).view(self.shape)
         if prior is not None:
             logits = logits + torch.tensor(prior, dtype=torch.float32)
-        logits = logits.masked_fill(torch.tensor(~self.on)[:, None], -torch.inf)
+        logits = logits.masked_fill(torch.tensor(~(self.on[:, None] & self.cover)), -torch.inf)
         self._w = logits.softmax(0) if self.structure == "mixture" else logits.sigmoid()
         return self._w.detach().numpy().astype(np.float64)
 
@@ -233,6 +234,16 @@ class Levels:
             raise ValueError(f"unknown structure {structure!r}")
         self.levels, self.structure, self.control = levels, structure, control
         self._sees_state = sees_state
+        self.cover = np.stack(  # level by channel: False where a level says nothing (tools.py)
+            [getattr(v, "covers", np.ones(n_obs, dtype=bool)) for v in levels]
+        )
+        if not self.cover.all():
+            if not hasattr(control, "cover"):
+                raise ValueError("levels that cover only some channels need a control that knows")
+            control.cover = self.cover
+            gate = getattr(control, "gate", None)
+            if gate is not None:
+                gate.cover = self.cover
         self.names = names or [str(i) for i in range(len(levels))]
         self.parts = np.zeros((len(levels), n_obs))  # last output of every level
         self.weights = np.zeros_like(self.parts)
@@ -262,7 +273,7 @@ class Levels:
         target, targets = obs if target is None else target, [None] * len(self.levels)
         if self._started:
             without = target - self.below()
-            self._errors = without - self.parts
+            self._errors = np.where(self.cover, without - self.parts, 0.0)
             final = target - (self.weights * self.parts).sum(0)
             self._usual.update(final**2)
             usual = self._usual.value() + 1e-4
