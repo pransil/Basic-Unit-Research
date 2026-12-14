@@ -133,3 +133,64 @@ def test_a_unit_that_is_not_known_is_refused(events_cfg):
     groups = layout(events_cfg["world"])
     with pytest.raises(ValueError, match="unknown"):
         make_unit_tool("crystal_ball", events_cfg, groups, 10)
+
+
+# ---------------------------------------------------------------- learning (slow)
+
+
+def _cheap_router(use: list[str], seed: int, steps: int = 20000):
+    """The trust router without gate, fast unit, signals or second round, on the world of
+    units_events.yaml with only the ball, lamps, noise and the event channels."""
+    cfg = load_config(
+        CONFIGS / "units_events.yaml",
+        ["model=combined", "levels.rest=null", "levels.fast=null", f"world.steps={steps}"],
+    )
+    cfg["levels"]["use"] = use
+    for key in ("shift", "steady", "drift", "echo", "regime"):
+        cfg["world"]["extra"][key] = None
+    stream = generate(cfg["world"], seed)
+    seed_everything(seed)
+    model = models.build(cfg["model"], cfg, stream.obs.shape[1])
+    weights = []
+    predicted = np.empty_like(stream.obs)
+    for t, obs in enumerate(stream.obs):
+        predicted[t] = model.step(obs)
+        if t >= steps // 2:
+            weights.append(model.weights.copy())
+    return stream, predicted, np.mean(weights, 0), model.names
+
+
+def _excess(stream, predicted, group):
+    c, half = stream.groups[group], len(stream.obs) // 2
+    y = stream.obs[half + 1 :, c]
+    mine = ((predicted[half:-1, c] - y) ** 2).mean()
+    return (mine - ((stream.oracle[half:-1, c] - y) ** 2).mean()) / y.var()
+
+
+@pytest.mark.slow
+def test_the_router_hands_a_jumping_level_to_the_change_detector_and_the_ball_to_the_lookup():
+    """Seed 0 (a tuning seed): change detector 0.59 of the weight on `jumps`, excess 0.0069 -> 0.0028;
+    see experiments/2026-12-14-units-in-router.md for the full designs on unseen seeds."""
+    plain = _cheap_router(["persistence", "mean", "linear"], 0)
+    more = _cheap_router(["persistence", "mean", "linear", "lookup", "change"], 0)
+    weight = dict(zip(more[3], more[2][:, more[0].groups["jumps"].start], strict=True))
+    assert weight["change"] > 0.4
+    assert _excess(*more[:2], "jumps") < 0.7 * _excess(*plain[:2], "jumps")
+    assert _excess(*more[:2], "retina") < 0.5 * _excess(*plain[:2], "retina")
+
+
+@pytest.mark.slow
+def test_on_a_flash_channel_the_trust_router_prefers_persistence_to_the_pairer():
+    """A weak spot, kept as a test so that a fix shows: the pairer alone is at the oracle on the
+    effect channels, but the trust goes to persistence, which is exactly right on every quiet step."""
+    stream, predicted, weights, names = _cheap_router(
+        ["persistence", "mean", "linear", "bank", "pairer"], 0
+    )
+    c = stream.groups["effect_0"].start
+    weight = dict(zip(names, weights[:, c], strict=True))
+    assert weight["persistence"] > 0.8 and weight["pairer"] < 0.1
+
+
+def test_a_unit_for_channels_the_world_lacks_covers_nothing_and_says_zero():
+    tool = UnitTool(Echo(), n_obs=3, feed=[], out=[])
+    assert not tool.covers.any() and np.array_equal(tool.step(np.ones(3)), np.zeros(3))

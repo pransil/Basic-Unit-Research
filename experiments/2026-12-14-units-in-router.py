@@ -7,7 +7,7 @@ world   shift    the world of configs/shift.yaml (shifting channels and two sign
         events   the same plus cues with delayed effects, decoys and a jumping level (world/events.py)
         levels   the world of configs/levels.yaml (no shifting channels)
         phase1   the world of phase 1 (no extra channels)
-        shift:<key>=<value>,...   the shift world with world.extra.shift changed, e.g. shift:hold=100
+        shift:<key>=<value>;...   the shift world with world.extra.shift changed, e.g. shift:hold=100
 
 Every design is a name and config overrides, as in experiments/2026-12-13-combined.py; the first may
 be config=<file>. One pass per design and seed records everything at once:
@@ -53,8 +53,12 @@ EVENTS |= {"jump": 1.0, "jump_noise": 0.5}
 WORLDS = {
     "shift": [],
     "events": [f"world.extra.events={json.dumps(EVENTS)}"],
-    "levels": ["world.extra.shift=null"],
-    "phase1": [f"world.extra.{k}=null" for k in ("shift", "steady", "drift", "echo", "regime")],
+    "levels": [],
+    "phase1": [],
+}
+OFF = {  # extra channels taken out (a section cannot be overridden by null on the command line)
+    "levels": ("shift",),
+    "phase1": ("shift", "steady", "drift", "echo", "regime"),
 }
 PATTERN = ("sequence", "seeker", "linear", "full")
 CROSS = 0.5
@@ -78,7 +82,7 @@ def world_overrides(world: str) -> list[str]:
     kind, _, changes = world.partition(":")
     if kind != "shift" or not changes:
         raise ValueError(f"unknown world {world!r}")
-    return [f"world.extra.shift.{c}" for c in changes.split(",")]
+    return [f"world.extra.shift.{c}" for c in changes.split(";")]
 
 
 def config(overrides: str, world: str) -> dict:
@@ -86,7 +90,10 @@ def config(overrides: str, world: str) -> dict:
     path = "configs/shift.yaml"
     if changes and changes[0].startswith("config="):
         path = changes.pop(0).removeprefix("config=")
-    return load_config(path, [*changes, *world_overrides(world)])
+    cfg = load_config(path, [*changes, *world_overrides(world)])
+    for key in OFF.get(world, ()):
+        cfg["world"]["extra"][key] = None
+    return cfg
 
 
 def first_round(model):
@@ -147,13 +154,14 @@ def where_the_error_goes(predicted: np.ndarray, stream: Stream) -> dict[str, flo
 # ---------------------------------------------------------------- weights
 
 
-def right_tools(channel: str, names: list[str]) -> dict[int, np.ndarray]:
+def right_tools(channel: str, names: list[str], bank: bool = False) -> dict[int, np.ndarray]:
     """For each value of `needed`, the tools that are right for it. As in the pick-up script, with
-    the change detector also right while regime holds still (it predicts the level)."""
+    the change detector also right while regime holds still (it predicts the level). With `bank`,
+    the decay bank counts as right in the chance phase too: there it predicts about the mean."""
     pick = lambda wanted: np.array([n in wanted for n in names])  # noqa: E731
     if channel == "regime":
         return {PERSISTENCE: pick(("persistence", "change")), CONTEXT: pick(("full",))}
-    return {LINEAR: pick(PATTERN), MEAN: pick(("mean",))}
+    return {LINEAR: pick(PATTERN), MEAN: pick(("mean", "bank") if bank else ("mean",))}
 
 
 def group_weights(w: np.ndarray, names: list[str], stream: Stream) -> dict[str, float]:
@@ -165,7 +173,11 @@ def group_weights(w: np.ndarray, names: list[str], stream: Stream) -> dict[str, 
             label: [s for g, s in stream.groups.items() if g.startswith(prefix)]
             for label, prefix in EVENT_GROUPS.items()
         },
-        **{g: [stream.groups[g]] for g in ("steady", "drift", "echo", "regime", *SHIFTING)},
+        **{
+            g: [stream.groups[g]]
+            for g in ("steady", "drift", "echo", "regime", *SHIFTING)
+            if g in stream.groups
+        },
         "signals": [s for g, s in stream.groups.items() if g.startswith("signal_")],
     }
     out = {}
@@ -178,14 +190,18 @@ def group_weights(w: np.ndarray, names: list[str], stream: Stream) -> dict[str, 
 
 
 def doubt_scores(predicted, doubt, usual, stream: Stream) -> dict[str, float]:
-    if "regime" not in stream.groups:
+    if "regime" not in stream.groups:  # the world of phase 1 has none of the channels below
         return {}
     rows = slice(len(stream.obs) // 2, len(stream.obs) - 1)
     chance = ((stream.obs[1:] - stream.oracle[:-1]) ** 2)[rows]
     mistake = ((predicted[:-1] - stream.oracle[:-1]) ** 2)[rows]
     error = ((predicted[:-1] - stream.obs[1:]) ** 2)[rows]
     doubt, usual, size = doubt[rows], usual[rows], stream.obs.var(0)
-    groups = combined.channels(stream)
+    lamps, noise = stream.groups["lamps"].start, stream.groups["noise"]
+    groups = {"ball": list(range(stream.groups["retina"].stop)), "blink lamp": [lamps]}
+    groups |= {"pulse lamp": [lamps + 1], "noise": list(range(noise.start + 2, noise.stop))}
+    others = ("steady", "drift", "echo", "regime", *SHIFTING)  # as combined.channels, if present
+    groups |= {name: [stream.groups[name].start] for name in others if name in stream.groups}
     if "effect_0" in stream.groups:
         groups["effects"] = [s.start for g, s in stream.groups.items() if g.startswith("effect_")]
         groups["jumps"] = [stream.groups["jumps"].start]
@@ -242,11 +258,16 @@ def run(job: tuple[str, str, str, int]) -> dict:
     if "shift_free" in stream.groups:
         out |= combined.after_changes(predicted, stream) | where_the_error_goes(predicted, stream)
     out |= doubt_scores(predicted, doubt, usual, stream)
-    pickup.right_tools = right_tools  # the pick-up script's rule, with the change detector added
-    for kind, w in (("used", used), ("earned", earned)):
-        if not np.isnan(w).all():
-            for i, channel in enumerate(watch):
-                out |= pickup._by_change(kind, channel, w[:, :, i], stream.needed[channel], names)
+    for bank in (False, True):  # the pick-up script's rule, with the change detector added
+        pickup.right_tools = lambda c, n, bank=bank: right_tools(c, n, bank)
+        for kind, w in (("used", used), ("earned", earned)):
+            if bank and "bank" not in names:
+                continue
+            kind = f"{kind}, bank as mean" if bank else kind
+            if not np.isnan(w).all():
+                for i, channel in enumerate(watch):
+                    needed = stream.needed[channel]
+                    out |= pickup._by_change(kind, channel, w[:, :, i], needed, names)
     return out | group_weights(total / (n - n // 2), names, stream)
 
 

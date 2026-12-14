@@ -50,7 +50,7 @@ class UnitTool:
     ):
         self.unit, self.feed, self.out = unit, feed, np.asarray(out, int)
         keep = set(out if keep is None else keep)
-        self._rows = np.array([c in keep for c in out])
+        self._rows = np.array([c in keep for c in out], dtype=bool)
         self.covers = np.zeros(n_obs, dtype=bool)
         self.covers[self.out[self._rows]] = True
         self.var = np.full(n_obs, np.inf)  # the unit's own variance, inf where it says nothing
