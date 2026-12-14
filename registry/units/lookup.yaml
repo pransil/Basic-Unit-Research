@@ -13,14 +13,19 @@ strengths:
   full world, retina 1.006 x oracle).
 - 'In the router it takes 0.99 of the ball''s weight and makes the ball exact: kick
   0.99 to 1.00 (experiments/2026-12-14-units-in-router.md).'
+- Chosen by utility for the retina (cell variant) in 8 of 10 runs of generation 0
+  in each of four worlds, 10 of 10 once inherited (experiments/2026-12-14-select-by-utility.md).
 weaknesses:
 - Breaks when the lamps carry noise of 0.1, because the symbolizer does (experiments/2026-12-14-new-units.md).
 - Mean error in the router barely moves without it (0.0300 vs 0.0299, 4 of 5 seeds): the
     ball is a tiny share of the error.
 - 'The ''levels'' variant on wide groups is costly: one context table per channel.'
+- On the lamps (levels variant, 3-4 of 10 runs of generation 0) it lowers squared
+  error but splits motifs less well than the counting model (experiments/2026-12-14-select-by-utility.md).
 evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
+- experiments/2026-12-14-select-by-utility.md
 retest_when:
 - code_changed: basic_units/units/lookup.py
   sha256: b93b729b25cb4089e7c1d665a26a0e712f98db8e04eec3f9ccda397673d324b7

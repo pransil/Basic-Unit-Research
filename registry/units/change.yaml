@@ -10,6 +10,7 @@ strengths:
 - Beats every fixed-rate running mean on its probe (experiments/2026-12-14-new-units.md).
 - Cuts the jumping level's error by two thirds in the router (0.0063 to 0.0020, 10
   of 10 seeds) and takes 0.97 of its weight.
+- Chosen by utility for the jumping level in 10 of 10 runs of both generations (experiments/2026-12-14-select-by-utility.md).
 weaknesses:
 - Does nothing for the regime, echo and shifting channels in the router (92% of what
   error is left).
@@ -17,6 +18,7 @@ weaknesses:
 evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
+- experiments/2026-12-14-select-by-utility.md
 retest_when:
 - code_changed: basic_units/units/change.py
   sha256: df27ecf9ff79779030d8650341f77415e8d3f253dc3cc255948e45faea87e12d

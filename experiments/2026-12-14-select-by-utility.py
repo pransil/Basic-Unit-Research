@@ -78,5 +78,53 @@ def main(world: str, first: int, seeds: int, designs: list[str]) -> None:
     print(out)
 
 
+KEYS = ("mean", "ball", "lamps", "effects", "jumps", "echo", "regime", "split/blink", "split/pulse")
+
+
+def table(paths: list[str], against: str = "hand") -> None:
+    """Mean over seeds per world and design, and on how many seeds each design beats `against`
+    (lower excess error; higher split score). Rows of every results.json given, pooled."""
+    import numpy as np
+
+    rows = [r for p in paths for r in json.loads(Path(p).read_text())["rows"]]
+    for r in rows:
+        r["design"] = "hand" if r["design"] == "full" else r["design"]
+        r["late/excess/ball"] = r.get("late/excess/retina")
+    worlds = sorted({r["world"] for r in rows})
+    for world in worlds:
+        mine = [r for r in rows if r["world"] == world]
+        designs = sorted({r["design"] for r in mine})
+        ref = {r["seed"]: r for r in mine if r["design"] == against}
+        print(
+            f"\n{world}: "
+            + ", ".join(f"{d} {sum(r['design'] == d for r in mine)} seeds" for d in designs)
+        )
+        print(f"{'':14}" + "".join(f"{d:>16}" for d in designs))
+        for key in (*KEYS, "ms per step"):
+            full = key if key.startswith(("split", "ms")) else f"late/excess/{key}"
+            full = f"late/{key}" if key.startswith("split") else full
+            cells = []
+            for d in designs:
+                got = {r["seed"]: r.get(full) for r in mine if r["design"] == d}
+                got = {s: v for s, v in got.items() if v is not None}
+                if not got:
+                    cells.append(f"{'':>16}")
+                    continue
+                m = np.mean(list(got.values()))
+                both = [s for s in got if s in ref and ref[s].get(full) is not None]
+                up = key.startswith("split")
+                wins = sum((got[s] > ref[s][full]) if up else (got[s] < ref[s][full]) for s in both)
+                tag = (
+                    f" ({wins}/{len(both)})"
+                    if d != against and both and key != "ms per step"
+                    else ""
+                )
+                cells.append(f"{m:>9.4f}{tag:>7}")
+            print(f"{key:14}" + "".join(cells))
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
+    if sys.argv[1] == "table":
+        table(sys.argv[2:])
+    else:
+        main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])

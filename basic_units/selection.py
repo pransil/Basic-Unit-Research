@@ -1,7 +1,8 @@
 """Units placed on channels by utility, not by hand: rare trials, as evolution would.
 
 Every unit kind may serve every group of channels (a sensor: the retina, a lamp, a flash channel).
-A run starts with what it inherited, placed by the kind of each group, and nothing else. Now and
+A run starts with what it inherited (by the group's own name if the record has a line for it, else
+by its kind), and nothing else. Now and
 then (`every` steps, the first after `warmup`) it holds a trial of `window` steps: every placement
 not yet made runs beside the router without being heard, and every placement made is weighed for
 what it adds. On the second half of the window:
