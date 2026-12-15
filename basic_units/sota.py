@@ -17,7 +17,10 @@ Chronos is not a dependency of the project. The script loads it with
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import functools
+import os
 import time
 from pathlib import Path
 
@@ -37,6 +40,8 @@ SETTINGS = {
     "lstm": {"hidden": 128, "window": 16, "lr": 3e-4},
     "router": {"config": "configs/combined.yaml"},  # PR 9's tools: no unit needs channel kinds
     "chronos": {"model": "s3://autogluon/chronos-2", "context": 512, "batch": 64},
+    # main.py and run.sh of the OneNet fork; `root` from $ONENET_ROOT
+    "onenet": {"seq_len": 60, "lr": 1e-3, "lr_w": 1e-3, "lr_bias": 1e-3, "epochs": 3},
 }
 
 
@@ -127,6 +132,10 @@ def make_model(system: str, n_obs: int, seed: int):
         return Kalman(n_obs, **s, tool=True)
     if system in ("gru", "lstm"):
         return OnlineRNN(n_obs, kind=system, **s, seed=seed)
+    if system == "onenet":
+        root = os.environ.get("ONENET_ROOT", "")
+        settings = {k: v for k, v in s.items() if k != "epochs"}
+        return OneNetPredictor(n_obs, Path(root), **settings, seed=seed)
     if system == "router":
         from basic_units import models
         from basic_units.utils.config import load_config
@@ -157,6 +166,13 @@ def run_protocol(
         pipe = pipeline or load_chronos(s["model"])
         predictor = ChronosPredictor(pipe, s["context"], s["batch"], multivariate=not univariate)
         predicted = predictor.predict_all(obs, start=int(len(obs) * warm))
+    elif system == "onenet":  # its protocol: train offline on the warm-up, then online
+        torch.set_num_threads(1)
+        model, w = make_model(system, obs.shape[1], seed), int(len(obs) * warm)
+        model.pretrain(obs[:w], epochs=SETTINGS["onenet"]["epochs"], seed=seed)
+        model.warm(obs[:w])
+        predicted = np.zeros(obs.shape)
+        predicted[w:] = [model.step(o) for o in obs[w:]]
     else:
         torch.set_num_threads(1)
         model = make_model(system, obs.shape[1], seed)
@@ -164,3 +180,185 @@ def run_protocol(
     ms = 1000 * (time.perf_counter() - began) / len(obs)
     head = {"system": system, "data": Path(path).name, "channels": len(names), "seed": seed}
     return head | {"ms per step": ms} | protocol_scores(predicted, obs, warm, len(names) - 1)
+
+
+# ---------------------------------------------------------------- OneNet (Zhang et al., NeurIPS 2023)
+
+# OneNet needs einops and pandas (`uv run --with einops --with pandas`). Other names it imports
+# at the top of files whose functions we never call (data loading,
+# plotting, logging). Where a module is not installed, an empty stand-in lets the import go through;
+# the stand-ins are taken out of sys.modules again straight after, so nothing else sees them.
+_ONLY_IMPORTED = {
+    "sklearn": [],
+    "sklearn.preprocessing": ["StandardScaler"],
+    "torchvision": ["transforms"],
+    "wandb": [],
+    "numexpr": [],
+    "tqdm": ["tqdm"],
+}
+MARKS = 7  # time features OneNet expects per step (timeenc=2); ours are all zero
+
+
+def _onenet_class(root: Path):
+    """OneNet's own `Exp_TS2VecSupervised` from exp/exp_onenet_fsnet.py, unchanged."""
+    import importlib
+    import sys
+    import types
+
+    root = Path(root).resolve()
+    if not (root / "exp" / "exp_onenet_fsnet.py").exists():
+        raise FileNotFoundError(f"no OneNet checkout at {root} (exp/exp_onenet_fsnet.py)")
+    importlib.import_module("pandas")  # before any stand-in: pandas looks for some of them
+    stubs = []
+    for name, names in _ONLY_IMPORTED.items():
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            stub = types.ModuleType(name)
+            stub.__path__ = []
+            for attr in names:
+                setattr(stub, attr, None)
+            sys.modules[name] = stub
+            stubs.append(name)
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        module = importlib.import_module("exp.exp_onenet_fsnet")
+    finally:
+        for name in stubs:
+            del sys.modules[name]
+    if not isinstance(module.TSEncoder, functools.partial):
+        # FSNet's layers default to cuda:0 unless told a device; `net` never tells them
+        module.TSEncoder = functools.partial(module.TSEncoder, device=torch.device("cpu"))
+    return module.Exp_TS2VecSupervised
+
+
+class OneNetPredictor:
+    """OneNet (the FSNet variant, `--method onenet_fsnet`) as a next-step predictor, on the CPU.
+
+    Two FSNet encoders, one across time and one across channels, mixed by a weight per channel
+    that is learned online (online convex programming) plus a bias from a small network. The
+    learning steps are OneNet's own `_ol_one_batch`, with batch 1 and prediction length 1, as in
+    its online phase. Settings default to its `main.py` and `run.sh` (seq_len 60, lr 1e-3).
+
+    Differences from the paper's runs: the time features are zeros (our worlds have no dates), and
+    `pretrain` trains for a fixed number of epochs on the warm-up, without its validation split and
+    early stopping. Before `seq_len` steps have been seen, it predicts the last observation.
+    """
+
+    def __init__(
+        self,
+        n_obs: int,
+        root: Path,
+        seq_len: int = 60,
+        lr: float = 1e-3,
+        lr_w: float = 1e-3,
+        lr_bias: float = 1e-3,
+        n_inner: int = 1,
+        seed: int = 0,
+    ):
+        from argparse import Namespace
+
+        exp = _onenet_class(root)
+        args = Namespace(
+            online_learning="full", n_inner=n_inner, opt="adam", individual=1,
+            seq_len=seq_len, label_len=0, pred_len=1, enc_in=n_obs, c_out=n_obs,
+            finetune=False, features="M", learning_rate=lr, learning_rate_w=lr_w,
+            learning_rate_bias=lr_bias, use_gpu=False, gpu=0, use_multi_gpu=False, devices="0",
+            use_amp=False, lradj="type1",
+        )  # fmt: skip
+        with torch.random.fork_rng():
+            torch.manual_seed(seed)
+            self.exp = exp(args)
+            self._rng = torch.get_rng_state()  # OneNet's dropout draws from it; kept apart
+        self.n_obs, self.seq_len, self.args = n_obs, seq_len, args
+        self.exp.opt = torch.optim.AdamW(self.exp.model.parameters(), lr=lr)
+        self.exp.opt_bias = torch.optim.Adam(self.exp.decision.parameters(), lr=lr_bias)
+        self._start_online()
+        self._past: list[np.ndarray] = []
+        self.params = sum(p.numel() for p in self.exp.model.parameters())
+
+    def _start_online(self) -> None:
+        """What OneNet's `test` does before its online phase: a fresh mixing weight and bias."""
+        e = self.exp
+        e.weight = torch.zeros(self.n_obs, requires_grad=True)
+        e.bias = torch.zeros(self.n_obs)
+        e.opt_w = torch.optim.Adam([e.weight], lr=self.args.learning_rate_w)
+        e.model.eval()
+
+    @contextlib.contextmanager
+    def _own_rng(self):
+        """OneNet draws dropout masks from torch's global generator. This predictor keeps a
+        generator state of its own, so two of them with one seed give the same numbers."""
+        with torch.random.fork_rng():
+            torch.set_rng_state(self._rng)
+            yield
+            self._rng = torch.get_rng_state()
+
+    def _marks(self, n: int) -> torch.Tensor:
+        return torch.zeros(1, n, MARKS)
+
+    def pretrain(self, obs: np.ndarray, epochs: int = 3, batch_size: int = 32, seed: int = 0):
+        """OneNet's offline training loop on windows of `obs` (the warm-up part), then the reset
+        that comes before its online phase. The learning rate halves after each epoch (lradj
+        type1), as in its `train`."""
+        e, n = self.exp, self.seq_len
+        obs = torch.as_tensor(np.asarray(obs, np.float32))
+        starts = np.arange(len(obs) - n)
+        rng = np.random.default_rng(seed)
+        e.model.train()
+        with self._own_rng():
+            self._epochs(obs, starts, rng, epochs, batch_size)
+        self._start_online()
+
+    def _epochs(self, obs, starts, rng, epochs: int, batch_size: int) -> None:
+        from utils.tools import adjust_learning_rate
+
+        e, n, mse = self.exp, self.seq_len, nn_mse
+        for epoch in range(epochs):
+            rng.shuffle(starts)
+            for i in range(0, len(starts) - batch_size + 1, batch_size):  # drop_last, as in train
+                s = starts[i : i + batch_size]
+                x = torch.stack([obs[j : j + n] for j in s])
+                y = torch.stack([obs[j + n : j + n + 1] for j in s])
+                b = len(s)
+                e.opt.zero_grad()
+                pred, true, _, _ = e._process_one_batch(
+                    None, x, y, torch.zeros(b, n, MARKS), torch.zeros(b, 1, MARKS)
+                )
+                loss = mse(pred[0], true) + mse(pred[1], true)
+                loss.backward()
+                e.opt.step()
+                e.model.store_grad()
+            adjust_learning_rate(e.opt, epoch + 1, self.args)
+
+    def warm(self, obs: np.ndarray) -> None:
+        """Take the last `seq_len` steps of `obs` as the past, without learning from them (they
+        were just trained on), so that the next `step` learns from its first new target."""
+        self._past = [np.asarray(o, np.float32) for o in obs[-self.seq_len :]]
+
+    def _predict(self) -> np.ndarray:
+        """The prediction `_ol_one_batch` makes first, before it learns: same weights, same rule."""
+        e, d = self.exp, self.n_obs
+        x = torch.as_tensor(np.stack(self._past[-self.seq_len :]))[None]
+        with torch.no_grad():
+            w = torch.sigmoid(e.weight.view(1, 1, -1) + e.bias.view(-1, 1, d)).view(1, d)
+            out, _, _ = e.model.forward_weight(x, self._marks(self.seq_len), w, 1 - w)
+        return out[0].numpy().astype(np.float64)
+
+    def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
+        obs = np.asarray(obs, np.float32)
+        if len(self._past) >= self.seq_len:  # learn from the step that has just arrived
+            x = torch.as_tensor(np.stack(self._past[-self.seq_len :]))[None]
+            y = torch.as_tensor(obs)[None, None]
+            with self._own_rng():
+                self.exp._ol_one_batch(None, x, y, self._marks(self.seq_len), self._marks(1))
+        self._past.append(obs)
+        self._past = self._past[-self.seq_len :]
+        if len(self._past) < self.seq_len:
+            return obs.astype(np.float64)
+        return self._predict()
+
+
+def nn_mse(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    return ((a - b) ** 2).mean()
