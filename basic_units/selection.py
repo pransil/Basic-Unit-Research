@@ -22,6 +22,12 @@ two units that know the same thing are not both placed. One variant per unit and
 brightest channel (`cell`). The decisions and the numbers behind them are kept in `history`, for
 the record (registry.py), which the next generation inherits from.
 
+A group of flash channels may see too few events in one window for its gains to be sure (an effect
+that comes every 100 steps gives 30 in 3,000). With `events` set, such a group's trial stays open
+past the window, its candidates still in shadow, until it has seen `events` steps with a flash in
+its scored part, or until `longest` steps after the trial began; every other group is decided when
+the window ends. experiments/2026-12-15-events-and-inheritance.md.
+
 Kinds of channel come from the channel's own statistics over the warm-up (`channel_kinds`), and a
 group takes the kind of most of its channels. Kinds name what is inherited, and two units need one
 to know what to read: the decay bank is fed by the flash channels, and the pairer watches them.

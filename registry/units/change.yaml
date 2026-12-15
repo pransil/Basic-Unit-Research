@@ -11,6 +11,8 @@ strengths:
 - Cuts the jumping level's error by two thirds in the router (0.0063 to 0.0020, 10
   of 10 seeds) and takes 0.97 of its weight.
 - Chosen by utility for the jumping level in 10 of 10 runs of both generations (experiments/2026-12-14-select-by-utility.md).
+- 'Inherited on the jumping level: 0.0041 vs 0.0114 for generation 0 in steps 2,000-8,000
+  (10 of 10 seeds), close to hand''s 0.0037 (experiments/2026-12-15-events-and-inheritance.md).'
 weaknesses:
 - Does nothing for the regime, echo and shifting channels in the router (92% of what
   error is left).
@@ -19,6 +21,7 @@ evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
 - experiments/2026-12-14-select-by-utility.md
+- experiments/2026-12-15-events-and-inheritance.md
 retest_when:
 - code_changed: basic_units/units/change.py
   sha256: df27ecf9ff79779030d8650341f77415e8d3f253dc3cc255948e45faea87e12d

@@ -18,19 +18,18 @@ weaknesses:
   without the learned gate, 0.22 with it; about 0.004 of the effects'' variance is
   still left (experiments/2026-12-14-units-in-router.md).'
 - Cost grows with the square of the flash channels watched.
-- 'Selection misses it on the effects: effect 0 (delay 30) got it in 3 and 5 of 10
-  runs, effect 1 (delay 300) in none of 24; effects error 0.0067-0.0069 vs 0.0040
-  by hand (experiments/2026-12-14-select-by-utility.md). A trial holds about 3 effects
-  at delay 300.'
+- Selection missed it on the delay-30 effect (3 of 10 runs) until trials of flash
+  groups waited for 60 events; with that, 10 of 10 and effects error 0.0043 vs 0.0040
+  by hand (experiments/2026-12-15-events-and-inheritance.md). On the delay-300 effect
+  it adds little even by hand (0.0030 vs 0.0032 without it).
 evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
 - experiments/2026-12-14-select-by-utility.md
+- experiments/2026-12-15-events-and-inheritance.md
 retest_when:
 - code_changed: basic_units/units/pairer.py
   sha256: d0453d4a562ff4f23bf2eb66934d13c9936f6cfd107e088d60cf174fb159ac0d
 - code_changed: basic_units/units/hazard.py
   sha256: 9370690c960a4715218e9fd718090cbf7309829fa64870e7dab30b8f514391aa
 - note: Router trust on flash channels changes (scored in bits, or the gate fixed).
-- note: 'Trials scored on events rather than steps, or longer on quiet flash groups:
-    then retest placement on the effects.'

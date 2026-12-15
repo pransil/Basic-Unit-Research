@@ -15,6 +15,9 @@ strengths:
   0.99 to 1.00 (experiments/2026-12-14-units-in-router.md).'
 - Chosen by utility for the retina (cell variant) in 8 of 10 runs of generation 0
   in each of four worlds, 10 of 10 once inherited (experiments/2026-12-14-select-by-utility.md).
+- 'Inherited on the retina, it halves the ball''s error early in a run (steps 2,000-8,000:
+  0.0015 vs 0.0036 for generation 0, 10 of 10 seeds, two worlds); hand, placed from
+  step 0, is lower still (0.0003) (experiments/2026-12-15-events-and-inheritance.md).'
 weaknesses:
 - Breaks when the lamps carry noise of 0.1, because the symbolizer does (experiments/2026-12-14-new-units.md).
 - Mean error in the router barely moves without it (0.0300 vs 0.0299, 4 of 5 seeds): the
@@ -26,6 +29,7 @@ evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
 - experiments/2026-12-14-select-by-utility.md
+- experiments/2026-12-15-events-and-inheritance.md
 retest_when:
 - code_changed: basic_units/units/lookup.py
   sha256: b93b729b25cb4089e7c1d665a26a0e712f98db8e04eec3f9ccda397673d324b7

@@ -1,0 +1,7 @@
+# configs/select.yaml, with trials of flash groups kept open until they have seen 60 events (at most
+# 18,000 steps from the trial's start), and born with what the record says each sensor inherits.
+# experiments/2026-12-15-events-and-inheritance.md.
+base: select.yaml
+levels:
+  select: {warmup: 2000, every: 24000, window: 6000, min_gain: 0.0005, price: 0.001, start: registry,
+           events: 60, longest: 18000}

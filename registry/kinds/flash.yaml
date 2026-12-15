@@ -24,3 +24,26 @@ generations:
   why: 'inherit what the selector placed on more than half of the 36 groups of kind
     ''flash'' over 4 runs: nothing did. Inheritance is a start only: every trial still
     tests and may drop it.'
+- generation: 1
+  date: '2026-12-15'
+  runs: 4
+  from:
+  - 20261215T041644Z-select-events-s0-02c4a0
+  groups: 36
+  placed:
+    pairer/only:
+    - 7
+    - 36
+    counts/levels:
+    - 4
+    - 36
+    bank/only:
+    - 4
+    - 36
+    change/only:
+    - 2
+    - 36
+  inherit: []
+  why: 'inherit what the selector placed on more than half of the 36 groups of kind
+    ''flash'' over 4 runs: nothing did. Inheritance is a start only: every trial still
+    tests and may drop it.'
