@@ -107,9 +107,10 @@ def data(path: str, target: str, rest: list[str]) -> None:
 if __name__ == "__main__":
     np.set_printoptions(precision=4)
     if sys.argv[1] == "worlds":
-        worlds(
-            int(sys.argv[2]) if len(sys.argv) > 2 else 500,
-            int(sys.argv[3]) if len(sys.argv) > 3 else 5,
-        )
+        first = int(sys.argv[2]) if len(sys.argv) > 2 else 500
+        seeds = int(sys.argv[3]) if len(sys.argv) > 3 else 5
+        systems = sys.argv[4].split(",") if len(sys.argv) > 4 else ["chronos", "onenet"]
+        names = sys.argv[5].split(",") if len(sys.argv) > 5 else None
+        worlds(first, seeds, systems, names)
     else:
         data(sys.argv[2], sys.argv[3], sys.argv[4:])
