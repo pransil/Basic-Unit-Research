@@ -1,19 +1,22 @@
 """The SoTA run, by hand at milestones only (the user's choice). Not part of the regular panel.
 
-    uv run --with chronos-forecasting --with boto3 python experiments/2026-12-14-sota.py \
-        worlds [first seed] [seeds]
-    uv run --with chronos-forecasting --with boto3 python experiments/2026-12-14-sota.py \
-        data <csv> <target> [systems]
+    ONENET_ROOT=<OneNet fork> uv run --with chronos-forecasting --with boto3 --with einops \
+        --with pandas python experiments/2026-12-14-sota.py worlds [first seed] [seeds] \
+        [systems: chronos,onenet] [worlds: shift,events,levels,phase1]
+    (same prefix) python experiments/2026-12-14-sota.py data <csv> <target> [systems]
 
-worlds  Chronos-2 on our four worlds, scored like the panel of experiments/2026-12-14-baselines.py
-        (same worlds, seeds, second half), so its rows sit next to the panel's. It predicts only
-        the second half; it does not learn, so the first half would tell nothing.
+worlds  Chronos-2 and OneNet on our four worlds, scored like the panel of
+        experiments/2026-12-14-baselines.py (same worlds, seeds, second half), so their rows sit
+        next to the panel's. Chronos does not learn: it predicts the second half from context.
+        OneNet trains offline on the first half (its own protocol), then learns online.
 data    the online forecasting protocol (basic_units/sota.py) on a public series, e.g. ETTh1.csv
         with target OT (from the ETDataset repo) or weather.csv with target OT. Systems default to
         all in sota.SETTINGS. Add `univariate` after the target for the target column alone.
 
 Chronos-2's weights download on first use from s3://autogluon/chronos-2 (or set
-SETTINGS["chronos"]["model"] to "amazon/chronos-2" for Hugging Face). Results go to a run dir.
+SETTINGS["chronos"]["model"] to "amazon/chronos-2" for Hugging Face). OneNet's code comes from the
+fork pransil/OneNet at the commit reviewed on 2026-12-15 (65eed9d); it never touches the network.
+Results go to a run dir.
 """
 
 from __future__ import annotations
@@ -21,11 +24,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
+import torch
 
-from basic_units.sota import SETTINGS, ChronosPredictor, load_chronos, run_protocol
+from basic_units.sota import SETTINGS, ChronosPredictor, load_chronos, make_model, run_protocol
 from basic_units.utils.runs import new_run_dir
 from basic_units.world.generator import generate
 
@@ -39,21 +44,44 @@ def _load(name: str):
     return module
 
 
-def worlds(first: int, seeds: int) -> None:
+def predict_world(system: str, obs: np.ndarray, seed: int, pipeline=None) -> np.ndarray:
+    """Predictions for the second half of a world's stream (rows of the first half stay 0).
+    Chronos predicts from its context only. OneNet follows its own protocol: offline training on
+    the first half, then online through the second."""
+    half = len(obs) // 2
+    if system == "chronos":
+        s = SETTINGS["chronos"]
+        predictor = ChronosPredictor(pipeline, s["context"], s["batch"], multivariate=True)
+        return predictor.predict_all(obs, start=half)
+    if system == "onenet":
+        torch.set_num_threads(1)
+        model = make_model("onenet", obs.shape[1], seed)
+        model.pretrain(obs[:half], epochs=SETTINGS["onenet"]["epochs"], seed=seed)
+        model.warm(obs[:half])
+        out = np.zeros(obs.shape)
+        out[half:] = [model.step(o) for o in obs[half:]]
+        return out
+    raise ValueError(f"unknown system {system!r}")
+
+
+def worlds(first: int, seeds: int, systems: list[str], names: list[str] | None = None) -> None:
     panel = _load("2026-12-14-baselines")
-    s = SETTINGS["chronos"]
-    predictor = ChronosPredictor(load_chronos(s["model"]), s["context"], s["batch"], True)
+    pipeline = load_chronos(SETTINGS["chronos"]["model"]) if "chronos" in systems else None
     rows = []
-    for world in panel.uir.WORLDS:
+    for world in names or list(panel.uir.WORLDS):
         for seed in range(first, first + seeds):
             cfg = panel.uir.config("config=configs/units.yaml", world)
             stream = generate(cfg["world"], seed)
-            predicted = predictor.predict_all(stream.obs, start=len(stream.obs) // 2)
-            row = {"system": "chronos-2", "world": world, "seed": seed}
-            rows.append(row | panel.scores(predicted, stream))
-            print(world, seed, round(rows[-1]["late/excess/mean"], 4), flush=True)
+            for system in systems:
+                began = time.perf_counter()
+                predicted = predict_world(system, stream.obs, seed, pipeline)
+                row = {"system": system, "world": world, "seed": seed}
+                row["minutes"] = (time.perf_counter() - began) / 60
+                rows.append(row | panel.scores(predicted, stream))
+                print(world, seed, system, round(rows[-1]["late/excess/mean"], 4), flush=True)
     out = new_run_dir("sota-worlds", first)
-    (out / "results.json").write_text(json.dumps({"settings": s, "rows": rows}, indent=1))
+    settings = {s: SETTINGS[s] for s in systems}
+    (out / "results.json").write_text(json.dumps({"settings": settings, "rows": rows}, indent=1))
     for world in panel.uir.WORLDS:
         print(f"\n== {world}")
         panel.show([r for r in rows if r["world"] == world])

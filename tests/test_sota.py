@@ -3,6 +3,10 @@ protocol on public CSV series. Chronos itself is never loaded here: a stand-in w
 
 from __future__ import annotations
 
+import importlib.util
+import os
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
@@ -114,3 +118,72 @@ def test_run_protocol_runs_a_model_on_a_csv(tmp_path, name):
     row = run_protocol(f, name, target="OT", seed=0)
     assert row["system"] == name and np.isfinite(row["mse"])
     assert row["rows scored"] == 149  # 75% of 200 rows, less the last, which has no target
+
+
+# ---------------------------------------------------------------- OneNet (needs the fork and einops)
+
+ONENET = os.environ.get("ONENET_ROOT", "")
+needs_onenet = pytest.mark.skipif(
+    not (ONENET and Path(ONENET, "exp", "exp_onenet_fsnet.py").exists())
+    or importlib.util.find_spec("einops") is None
+    or importlib.util.find_spec("pandas") is None,
+    reason="set ONENET_ROOT to a checkout of the OneNet fork, and run with einops and pandas",
+)
+
+
+@pytest.mark.slow
+@needs_onenet
+def test_onenet_predicts_every_step_and_never_sees_a_target_first():
+    from basic_units.sota import OneNetPredictor
+
+    x = np.random.default_rng(0).normal(size=(30, 3)).astype(np.float32)
+    later = x.copy()
+    later[20:] += 5
+    runs = []
+    for s in (x, later):
+        m = OneNetPredictor(3, ONENET, seq_len=8, seed=0)
+        runs.append(np.array([m.step(o) for o in s]))
+    assert runs[0].shape == (30, 3) and np.isfinite(runs[0]).all()
+    assert np.array_equal(runs[0][:20], runs[1][:20])
+    assert not np.array_equal(runs[0][20:], runs[1][20:])
+
+
+@pytest.mark.slow
+@needs_onenet
+def test_onenet_is_the_same_twice_for_one_seed():
+    x = np.random.default_rng(1).normal(size=(20, 2)).astype(np.float32)
+    from basic_units.sota import OneNetPredictor
+
+    a, b = (OneNetPredictor(2, ONENET, seq_len=6, seed=3) for _ in range(2))
+    assert np.array_equal([a.step(o) for o in x], [b.step(o) for o in x])
+
+
+@pytest.mark.slow
+@needs_onenet
+def test_onenet_can_train_on_the_warm_up_first():
+    from basic_units.sota import OneNetPredictor
+
+    x = np.random.default_rng(2).normal(size=(80, 2)).astype(np.float32)
+    m = OneNetPredictor(2, ONENET, seq_len=6, seed=0)
+    m.pretrain(x[:50], epochs=1, batch_size=8)
+    p = np.array([m.step(o) for o in x])
+    assert np.isfinite(p).all()
+
+
+def test_onenet_is_refused_without_its_code(tmp_path):
+    from basic_units.sota import OneNetPredictor
+
+    with pytest.raises(FileNotFoundError):
+        OneNetPredictor(2, tmp_path, seq_len=6, seed=0)
+
+
+@pytest.mark.slow
+@needs_onenet
+def test_run_protocol_runs_onenet_on_a_csv(tmp_path, monkeypatch):
+    import basic_units.sota as sota
+
+    f = tmp_path / "x.csv"
+    write_csv(f, n=160)
+    monkeypatch.setitem(sota.SETTINGS, "onenet", sota.SETTINGS["onenet"] | {"seq_len": 8})
+    row = run_protocol(f, "onenet", target="OT", seed=0)
+    assert row["rows scored"] == 119 and np.isfinite(row["mse"])
