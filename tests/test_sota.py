@@ -213,3 +213,42 @@ def test_the_chronos_model_defaults_to_chronos_3_mini_and_can_be_chosen(monkeypa
     assert importlib.reload(sota).SETTINGS["chronos"]["model"] == "amazon/chronos-2"
     monkeypatch.delenv("CHRONOS_MODEL")
     importlib.reload(sota)
+
+
+def _sota_script():
+    path = Path(__file__).parent.parent / "experiments" / "2026-12-14-sota.py"
+    spec = importlib.util.spec_from_file_location("sota_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_worlds_keeps_every_finished_row_when_a_later_one_fails(tmp_path, monkeypatch, capsys):
+    script = _sota_script()
+    real_generate = script.generate
+
+    def short(world_cfg, seed):
+        return real_generate({**world_cfg, "steps": 2000}, seed)
+
+    calls = []
+
+    def predict(system, obs, seed, pipeline=None):
+        calls.append(system)
+        if len(calls) > 1:
+            raise RuntimeError("stopped")
+        out = np.zeros(obs.shape)
+        out[1:] = obs[:-1]
+        return out
+
+    monkeypatch.setattr(script, "generate", short)
+    monkeypatch.setattr(script, "predict_world", predict)
+    monkeypatch.setattr(script, "new_run_dir", lambda *a: tmp_path)
+    with pytest.raises(RuntimeError):
+        script.worlds(500, 2, ["persistence"], ["shift"])
+    import json
+
+    saved = json.loads((tmp_path / "results.json").read_text())
+    assert [(r["world"], r["seed"]) for r in saved["rows"]] == [("shift", 500)]
+    printed = capsys.readouterr().out
+    assert str(tmp_path) in printed  # the run dir is named before the first row
+    assert "lamps" in printed and "noise" in printed  # every row shows its groups

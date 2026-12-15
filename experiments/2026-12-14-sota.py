@@ -68,6 +68,9 @@ def predict_world(system: str, obs: np.ndarray, seed: int, pipeline=None) -> np.
 def worlds(first: int, seeds: int, systems: list[str], names: list[str] | None = None) -> None:
     panel = _load("2026-12-14-baselines")
     pipeline = load_chronos(SETTINGS["chronos"]["model"]) if "chronos" in systems else None
+    out = new_run_dir("sota-worlds", first)
+    settings = {s: SETTINGS[s] for s in systems if s in SETTINGS}
+    print("results:", out / "results.json", flush=True)
     rows = []
     for world in names or list(panel.uir.WORLDS):
         for seed in range(first, first + seeds):
@@ -79,10 +82,15 @@ def worlds(first: int, seeds: int, systems: list[str], names: list[str] | None =
                 row = {"system": system, "world": world, "seed": seed}
                 row["minutes"] = (time.perf_counter() - began) / 60
                 rows.append(row | panel.scores(predicted, stream))
-                print(world, seed, system, round(rows[-1]["late/excess/mean"], 4), flush=True)
-    out = new_run_dir("sota-worlds", first)
-    settings = {s: SETTINGS[s] for s in systems}
-    (out / "results.json").write_text(json.dumps({"settings": settings, "rows": rows}, indent=1))
+                # saved after every row, so a run that stops keeps what it finished
+                results = {"settings": settings, "rows": rows}
+                (out / "results.json").write_text(json.dumps(results, indent=1))
+                groups = {
+                    k.removeprefix("late/excess/"): round(v, 3)
+                    for k, v in rows[-1].items()
+                    if k.startswith("late/excess/") and v is not None
+                }
+                print(world, seed, system, groups, flush=True)
     for world in panel.uir.WORLDS:
         print(f"\n== {world}")
         panel.show([r for r in rows if r["world"] == world])
