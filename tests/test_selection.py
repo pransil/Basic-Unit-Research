@@ -247,6 +247,81 @@ def test_a_placed_tool_that_no_longer_earns_its_price_is_dropped():
     assert any(d["what"] == "drop" for d in selector.history[-1]["decisions"])
 
 
+# ---------------------------------------------------------------- rare events
+
+EVERY = 50  # the rare channel flashes once every EVERY steps
+
+
+class Knower:
+    """Knows when the rare channel flashes next: EVERY steps after the last flash."""
+
+    cost = 1
+
+    def __init__(self):
+        self.since = None
+
+    def step(self, x):
+        self.since = 0 if x[0] > 0.5 else (None if self.since is None else self.since + 1)
+        return Prediction(np.array([float(self.since == EVERY - 1)]), np.ones(1))
+
+
+class RareMean:
+    cost = 1
+
+    def step(self, obs, target=None):
+        return np.array([1 / EVERY, 0.0])
+
+
+def rare(events=0, longest=None, steps=4000):
+    rng = np.random.default_rng(0)
+    groups = {"rare": [0], "noise": [1]}
+    knower = GroupTool("knower", 2, groups, {g: ["only"] for g in groups}, lambda g, v: Knower())
+    trust = TrustControl(2, 2, memory=500, hold=50, tails=[2, 100])
+    levels = Levels([RareMean(), knower], 2, "mixture", trust, names=["mean", "knower"])
+    selector = Selector(
+        levels, groups, warmup=200, every=10**9, window=1000, min_gain=0.01,
+        events=events, longest=longest,
+    )  # fmt: skip
+    levels.selector = selector
+    x = np.zeros((steps, 2))
+    x[:, 0] = (np.arange(steps) % EVERY == 0).astype(float)
+    x[:, 1] = rng.normal(size=steps)
+    seen = []
+    for obs in x:
+        levels.step(obs)
+        seen.append((selector.t, dict(knower.placed)))
+    return knower, selector, seen
+
+
+def decided(selector, group):
+    return [h["step"] for h in selector.history if any(group == g for _, g, _ in h["gains"])]
+
+
+def test_without_an_event_count_every_group_is_decided_when_the_window_ends():
+    _, selector, _ = rare()
+    assert decided(selector, "rare") == [1200] and decided(selector, "noise") == [1200]
+
+
+def test_a_flash_group_with_too_few_events_keeps_its_trial_until_it_has_seen_enough():
+    knower, selector, seen = rare(events=30, longest=3000)
+    assert decided(selector, "noise") == [1200]  # the window's end, as before
+    (when,) = decided(selector, "rare")
+    # 10 flashes in the scored half of the window (500 steps); 30 take 1,000 more scored steps
+    assert 1200 < when <= 200 + 500 + 30 * EVERY + 1
+    assert knower.placed == {"rare": "only"}
+    assert all("rare" not in placed for t, placed in seen if t < when)
+
+
+def test_a_trial_kept_open_for_events_ends_at_the_longest_it_may_last():
+    _, selector, _ = rare(events=10**6, longest=2500)
+    assert decided(selector, "rare") == [200 + 2500]
+
+
+def test_a_kept_trial_must_end_before_the_next_begins():
+    with pytest.raises(ValueError):
+        rare(events=30, longest=10**9 + 1)
+
+
 # ---------------------------------------------------------------- the full system
 
 

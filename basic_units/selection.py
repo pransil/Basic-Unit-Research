@@ -248,8 +248,11 @@ class GroupTool:
     def start_trial(self, which: list[tuple[str, str]]) -> None:
         self.trial = list(which)
 
-    def end_trial(self) -> None:
-        self.trial, self.trial_parts = [], {}
+    def end_trial(self, keep: list[tuple[str, str]] = ()) -> None:
+        """The trial is over, except for the candidates in `keep`, which go on in shadow."""
+        keep = [w for w in keep if w in self.trial]
+        self.trial = keep
+        self.trial_parts = {w: p for w, p in self.trial_parts.items() if w in keep}
 
     def _unit(self, group: str, variant: str):
         if (group, variant) not in self.units:
@@ -320,14 +323,19 @@ class Selector:
         min_gain: float,
         price: float = 0.0,
         start: dict[str, list[str]] | None = None,
+        events: int = 0,
+        longest: int | None = None,
     ):
         if window > every:
             raise ValueError(
                 "select: a trial (window) cannot be longer than the time between trials"
             )
+        longest = window if longest is None else longest
+        if not window <= longest < every:
+            raise ValueError("select: a kept trial (longest) must end before the next begins")
         self.levels, self.groups = levels, {g: list(cs) for g, cs in groups.items() if len(cs)}
         self.warmup, self.every, self.window, self.min_gain = warmup, every, window, min_gain
-        self.price = price
+        self.price, self.events, self.longest = price, events, longest
         self.start = start or {}
         self.tools = {k: v for k, v in enumerate(levels.levels) if isinstance(v, GroupTool)}
         self.t, self.kinds, self.history = 0, {}, []
@@ -335,6 +343,8 @@ class Selector:
         self._joint: dict[str, Joint] = {}
         self._cands: dict[str, list[tuple[int, str]]] = {}
         self._losses: dict[tuple, Utility] = {}
+        self._seen_events: dict[str, int] = {}
+        self._kept: set[str] = set()  # flash groups whose trial goes on past the window
 
     # ------------------------------------------------------------ schedule
 
@@ -350,7 +360,7 @@ class Selector:
         predict again, so a change of places counts from this step on."""
         obs = np.asarray(obs, float)
         since = self._in_trial()
-        if since is not None and since >= self.window // 2 and since > 0:
+        if (since is not None and since >= self.window // 2 and since > 0) or self._kept:
             self._score(obs)
         if self.t < self.warmup:
             self._seen.append(obs)
@@ -361,6 +371,8 @@ class Selector:
             phase = (self.t - self.warmup) % self.every
             if self.t > self.warmup and phase == self.window % self.every:
                 self._end()
+            if self._kept:
+                self._settle(phase)
             if phase == 0:
                 self._begin()
 
@@ -381,6 +393,7 @@ class Selector:
 
     def _begin(self) -> None:
         self._joint, self._cands, self._losses = {}, {}, {}
+        self._seen_events, self._kept = {}, set()
         for k, tool in self.tools.items():
             tool.start_trial(tool.candidates())
             for g, v in tool.candidates():
@@ -397,6 +410,10 @@ class Selector:
         mix = getattr(lv, "last", None)
         if mix is None:
             return
+        for g in self._cands:
+            if self.kinds.get(g, "").startswith("flash"):
+                on = bool((y[self.groups[g]] > 0.5).any())
+                self._seen_events[g] = self._seen_events.get(g, 0) + on
         for g, cands in self._cands.items():
             parts = [self.tools[k].trial_parts.get((g, v)) for k, v in cands]
             if all(p is not None for p in parts):
@@ -415,10 +432,37 @@ class Selector:
     # ------------------------------------------------------------ deciding
 
     def _end(self) -> None:
-        name = lambda k: self.tools[k].name  # noqa: E731
-        losses = {
-            (name(k), g, v): float(np.mean(u.loss())) for (k, g, v), u in self._losses.items()
+        """The window is over: decide every group, except flash groups that have seen fewer than
+        `events` events, whose candidates go on in shadow (`_settle`)."""
+        kept = {
+            g
+            for g in self._cands
+            if self.events
+            and self.kinds.get(g, "").startswith("flash")
+            and self._seen_events.get(g, 0) < self.events
         }
+        self._decide((set(self._cands) | {g for _, g, _ in self._losses}) - kept)
+        self._kept = kept
+        if not kept:
+            self._joint, self._cands, self._losses = {}, {}, {}
+
+    def _settle(self, phase: int) -> None:
+        """Decide each kept group once it has seen enough events, or at `longest`."""
+        done = {
+            g
+            for g in self._kept
+            if self._seen_events.get(g, 0) >= self.events or phase >= self.longest
+        }
+        if done:
+            self._decide(done)
+            self._kept -= done
+        if not self._kept:
+            self._joint, self._cands, self._losses = {}, {}, {}
+
+    def _decide(self, groups: set[str]) -> None:
+        name = lambda k: self.tools[k].name  # noqa: E731
+        mine = {key: u for key, u in self._losses.items() if key[1] in groups}
+        losses = {(name(k), g, v): float(np.mean(u.loss())) for (k, g, v), u in mine.items()}
         gains, decisions = {}, []
         for (k, g, v), loss in losses.items():  # what no longer pays its way goes first
             if loss < self.min_gain / 2:
@@ -426,7 +470,7 @@ class Selector:
                 decisions.append(
                     {"what": "drop", "tool": k, "group": g, "variant": v, "loss": loss}
                 )
-        for g, cands in self._cands.items():
+        for g, cands in [(g, c) for g, c in self._cands.items() if g in groups]:
             joint = self._joint[g]
             if len(joint._used()) < 4:
                 continue
@@ -446,11 +490,14 @@ class Selector:
                     | ({"replaces": now, "kept": kept} if now else {})
                 )
         for tool in self.tools.values():
-            tool.end_trial()
+            tool.end_trial(keep=[(g, v) for g, v in tool.trial if g not in groups])
+        for g in groups:
+            self._cands.pop(g, None)
+            self._joint.pop(g, None)
+        self._losses = {key: u for key, u in self._losses.items() if key[1] not in groups}
         self.history.append(
             {"step": self.t, "gains": gains, "losses": losses, "decisions": decisions}
         )
-        self._joint, self._cands, self._losses = {}, {}, {}
 
     def _index(self, name: str) -> int:
         return next(k for k, t in self.tools.items() if t.name == name)

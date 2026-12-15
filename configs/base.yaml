@@ -84,7 +84,8 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
     change: {groups: [steady, drift, regime, jumps], hazard: 0.002, max_run: 200}
     pairer: {watch: [signal_*, cue_*, effect_*, decoy_*], threshold: 10}
   select: null          # place the units of `use` that are new units by utility, not by `units`'
-                        # groups (selection.py): {warmup, every, window, min_gain, price, start}
+                        # groups (selection.py): {warmup, every, window, min_gain, price, start,
+                        # events, longest}
   hidden: 32            # learned control: size of its network
   lr: 0.001             # learned control: Adam
   sees_state: true      # learned control: sees the slow unit's state, besides the last errors
