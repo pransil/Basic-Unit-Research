@@ -14,6 +14,8 @@ strengths:
 - 'Chosen by utility for the lamps in 6-7 of 10 runs of generation 0 per world, 10
   of 10 once inherited; with selection the lamps'' error is as low as by hand or lower
   (phase 1: 0.0156 vs 0.0171, 8 of 10 seeds) (experiments/2026-12-14-select-by-utility.md).'
+- 'Inherited on the lamps, it halves their error early in a run (steps 2,000-8,000:
+  0.029 vs 0.060 for generation 0, 10 of 10 seeds, two worlds) (experiments/2026-12-15-events-and-inheritance.md).'
 weaknesses:
 - Exact on clean symbols but breaks with lamp noise of 0.1, through the symbolizer
   (experiments/2026-12-14-new-units.md).
@@ -25,6 +27,7 @@ evidence:
 - experiments/2026-12-14-new-units.md
 - experiments/2026-12-14-units-in-router.md
 - experiments/2026-12-14-select-by-utility.md
+- experiments/2026-12-15-events-and-inheritance.md
 retest_when:
 - code_changed: basic_units/units/counts.py
   sha256: 229b9ec2fe6e065bd94ea5e8e7e3aee60d4ce0388151dcfcbb60928480fe604d

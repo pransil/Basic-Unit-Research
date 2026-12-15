@@ -18,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 from basic_units.utils.runs import new_run_dir
@@ -45,6 +46,35 @@ def plain(history: list[dict]) -> list[dict]:
     ]
 
 
+WINDOWS = {"early": (2000, 8000), "middle": (8000, 25000)}  # before the first trial ends; after
+
+
+def windows(predicted, stream) -> dict[str, float]:
+    """Excess error per channel group, and their mean, over each of WINDOWS: as eval.summary
+    scores the second half, and the event groups as base.event_scores does."""
+    from basic_units.eval import errors, group_means
+
+    out = {}
+    for label, (a, b) in WINDOWS.items():
+        mine = group_means(errors(predicted, stream, a, b))
+        best = group_means(errors(stream.oracle, stream, a, b))
+        excess = {}
+        for group in mine:
+            spread = np.mean(stream.obs[a + 1 : b + 1, stream.groups[group]].var(0))
+            excess[group] = float((mine[group] - best[group]) / spread) if spread else np.nan
+            out[f"{label}/excess/{group}"] = excess[group]
+        # a group that does not move in the window (regime, steady, in a short one) is left out
+        out[f"{label}/excess/mean"] = float(np.nanmean(list(excess.values())))
+        for name, prefix in base.EVENT_GROUPS.items():
+            cs = [s.start for g, s in stream.groups.items() if g.startswith(prefix)]
+            if cs:
+                y = stream.obs[a + 1 : b + 1, cs]
+                m = ((predicted[a:b, cs] - y) ** 2).mean(0)
+                o = ((stream.oracle[a:b, cs] - y) ** 2).mean(0)
+                out[f"{label}/excess/{name}"] = float(np.mean((m - o) / y.var(0)))
+    return out
+
+
 def run(job: tuple[str, str, str, int]) -> dict:
     keep = {}
 
@@ -52,7 +82,7 @@ def run(job: tuple[str, str, str, int]) -> dict:
         first = base.first_round(model)
         keep["selector"] = getattr(first, "selector", None)
 
-    out = base.run(job, after=watch)
+    out = base.run(job, after=watch, more=windows)
     selector = keep.get("selector")
     if selector is not None:
         out["selection"] = {
@@ -81,7 +111,7 @@ def main(world: str, first: int, seeds: int, designs: list[str]) -> None:
 KEYS = ("mean", "ball", "lamps", "effects", "jumps", "echo", "regime", "split/blink", "split/pulse")
 
 
-def table(paths: list[str], against: str = "hand") -> None:
+def table(paths: list[str], against: str = "hand", prefix: str = "late") -> None:
     """Mean over seeds per world and design, and on how many seeds each design beats `against`
     (lower excess error; higher split score). Rows of every results.json given, pooled."""
     import numpy as np
@@ -89,7 +119,7 @@ def table(paths: list[str], against: str = "hand") -> None:
     rows = [r for p in paths for r in json.loads(Path(p).read_text())["rows"]]
     for r in rows:
         r["design"] = "hand" if r["design"] == "full" else r["design"]
-        r["late/excess/ball"] = r.get("late/excess/retina")
+        r[f"{prefix}/excess/ball"] = r.get(f"{prefix}/excess/retina")
     worlds = sorted({r["world"] for r in rows})
     for world in worlds:
         mine = [r for r in rows if r["world"] == world]
@@ -101,7 +131,7 @@ def table(paths: list[str], against: str = "hand") -> None:
         )
         print(f"{'':14}" + "".join(f"{d:>16}" for d in designs))
         for key in (*KEYS, "ms per step"):
-            full = key if key.startswith(("split", "ms")) else f"late/excess/{key}"
+            full = key if key.startswith(("split", "ms")) else f"{prefix}/excess/{key}"
             full = f"late/{key}" if key.startswith("split") else full
             cells = []
             for d in designs:
@@ -125,6 +155,7 @@ def table(paths: list[str], against: str = "hand") -> None:
 
 if __name__ == "__main__":
     if sys.argv[1] == "table":
-        table(sys.argv[2:])
+        at = sys.argv[2] if sys.argv[2] in ("late", *WINDOWS) else "late"
+        table([a for a in sys.argv[2:] if a != at], prefix=at)
     else:
         main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])

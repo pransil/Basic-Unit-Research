@@ -14,6 +14,17 @@ generations:
   - lookup/cell
   why: 'inherit what the selector placed on this sensor in more than half of the 4
     runs: lookup/cell (3 of 4). A sensor''s own line comes before its kind''s.'
+- generation: 1
+  date: '2026-12-15'
+  runs: 4
+  placed:
+    lookup/cell:
+    - 4
+    - 4
+  inherit:
+  - lookup/cell
+  why: 'inherit what the selector placed on this sensor in more than half of the 4
+    runs: lookup/cell (4 of 4). A sensor''s own line comes before its kind''s.'
 kind: continuous array
 inherit:
 - lookup/cell

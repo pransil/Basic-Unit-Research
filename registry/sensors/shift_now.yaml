@@ -10,5 +10,12 @@ generations:
   inherit: []
   why: 'inherit what the selector placed on this sensor in more than half of the 4
     runs: nothing. A sensor''s own line comes before its kind''s.'
+- generation: 1
+  date: '2026-12-15'
+  runs: 4
+  placed: {}
+  inherit: []
+  why: 'inherit what the selector placed on this sensor in more than half of the 4
+    runs: nothing. A sensor''s own line comes before its kind''s.'
 kind: continuous
 inherit: []

@@ -224,8 +224,9 @@ def doubt_scores(predicted, doubt, usual, stream: Stream) -> dict[str, float]:
 # ---------------------------------------------------------------- one run
 
 
-def run(job: tuple[str, str, str, int], after=None) -> dict:
-    """One design on one seed. `after(model)` is called once the stream has been run."""
+def run(job: tuple[str, str, str, int], after=None, more=None) -> dict:
+    """One design on one seed. `after(model)` is called once the stream has been run, and
+    `more(predicted, stream)` adds scores of its own."""
     name, overrides, world, seed = job
     torch.set_num_threads(1)
     cfg = config(overrides, world)
@@ -261,6 +262,8 @@ def run(job: tuple[str, str, str, int], after=None) -> dict:
     if "shift_free" in stream.groups:
         out |= combined.after_changes(predicted, stream) | where_the_error_goes(predicted, stream)
     out |= doubt_scores(predicted, doubt, usual, stream)
+    if more is not None:
+        out |= more(predicted, stream)
     for bank in (False, True):  # the pick-up script's rule, with the change detector added
         pickup.right_tools = lambda c, n, bank=bank: right_tools(c, n, bank)
         for kind, w in (("used", used), ("earned", earned)):
