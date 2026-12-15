@@ -215,10 +215,19 @@ class Replay:
 
 class LinearAR:
     """Ridge regression from the last `order` observations, refitted at every step on all of the
-    past (recursive least squares gives the same weights as solving it from scratch)."""
+    past (recursive least squares gives the same weights as solving it from scratch).
 
-    def __init__(self, n_obs: int, order: int, ridge: float):
+    With `forget` below 1, the past counts less the older it is: a step k steps back weighs
+    forget**k, so the fit follows a rule that changes (memory about 1 / (1 - forget) steps). The
+    inverse is kept from growing without bound in directions that no input excites."""
+
+    MAX_TRACE = 1e8  # cap on the trace of the inverse, per feature
+
+    def __init__(self, n_obs: int, order: int, ridge: float, forget: float = 1.0):
+        if not 0 < forget <= 1:
+            raise ValueError(f"forget must be in (0, 1], not {forget}")
         n = n_obs * order + 1
+        self.forget = forget
         self._past = np.zeros((order, n_obs))  # newest first
         self._p = np.eye(n) / ridge  # inverse of (features' features + ridge)
         self._w = np.zeros((n, n_obs))
@@ -229,10 +238,15 @@ class LinearAR:
         """Learns to predict `target`, or else the observation itself."""
         target = obs if target is None else target
         if self._x is not None:  # learn from the target that has just arrived
-            px = self._p @ self._x
-            gain = px / (1 + self._x @ px)
+            px, lam = self._p @ self._x, self.forget
+            gain = px / (lam + self._x @ px)
             self._w += np.outer(gain, target - self._x @ self._w)
             self._p -= np.outer(gain, px)
+            if lam < 1:
+                self._p /= lam
+                cap = self.MAX_TRACE * len(self._p)
+                if (trace := np.trace(self._p)) > cap:
+                    self._p *= cap / trace
         self._past = np.roll(self._past, 1, axis=0)
         self._past[0] = obs
         self._x = np.append(self._past.ravel(), 1.0)
