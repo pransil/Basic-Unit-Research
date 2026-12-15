@@ -1,7 +1,7 @@
 """The SoTA run, by hand at milestones only (the user's choice). Not part of the regular panel.
 
-    ONENET_ROOT=<OneNet fork> uv run --with chronos-forecasting --with boto3 --with einops \
-        --with pandas python experiments/2026-12-14-sota.py worlds [first seed] [seeds] \
+    ONENET_ROOT=<OneNet fork> uv run --with chronos-forecasting --with einops --with pandas \
+        python experiments/2026-12-14-sota.py worlds [first seed] [seeds] \
         [systems: chronos,onenet] [worlds: shift,events,levels,phase1]
     (same prefix) python experiments/2026-12-14-sota.py data <csv> <target> [systems]
 
@@ -13,8 +13,8 @@ data    the online forecasting protocol (basic_units/sota.py) on a public series
         with target OT (from the ETDataset repo) or weather.csv with target OT. Systems default to
         all in sota.SETTINGS. Add `univariate` after the target for the target column alone.
 
-Chronos-2's weights download on first use from s3://autogluon/chronos-2 (or set
-SETTINGS["chronos"]["model"] to "amazon/chronos-2" for Hugging Face). OneNet's code comes from the
+Chronos-2's weights download on first use from Hugging Face ("amazon/chronos-2"). For the s3://
+copy instead, set SETTINGS["chronos"]["model"] and add `--with boto3 --with requests`. OneNet's code comes from the
 fork pransil/OneNet at the commit reviewed on 2026-12-15 (65eed9d); it never touches the network.
 Results go to a run dir.
 """

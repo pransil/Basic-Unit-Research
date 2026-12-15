@@ -11,7 +11,9 @@ run_protocol       the online forecasting protocol of FSNet, OneNet and CEP: z-s
                    one step ahead and learned from; MSE over all channels and over the target
 
 Chronos is not a dependency of the project. The script loads it with
-`uv run --with chronos-forecasting --with boto3 ...`; this module only needs an object with its
+`uv run --with chronos-forecasting ...`, and the model from Hugging Face ("amazon/chronos-2"; chronos
+3.0 calls its s3:// copy deprecated). An s3:// model also needs `--with boto3 --with requests`, which
+chronos does not install. This module only needs an object with its
 `predict_quantiles(inputs, prediction_length, quantile_levels)`.
 """
 
@@ -39,7 +41,7 @@ SETTINGS = {
     "gru": {"hidden": 128, "window": 16, "lr": 3e-4},
     "lstm": {"hidden": 128, "window": 16, "lr": 3e-4},
     "router": {"config": "configs/combined.yaml"},  # PR 9's tools: no unit needs channel kinds
-    "chronos": {"model": "s3://autogluon/chronos-2", "context": 512, "batch": 64},
+    "chronos": {"model": "amazon/chronos-2", "context": 512, "batch": 64},
     # main.py and run.sh of the OneNet fork; `root` from $ONENET_ROOT
     "onenet": {"seq_len": 60, "lr": 1e-3, "lr_w": 1e-3, "lr_bias": 1e-3, "epochs": 3},
 }
@@ -78,8 +80,22 @@ class ChronosPredictor:
         return out
 
 
+CHRONOS_FLAGS = "--with chronos-forecasting --with boto3 --with requests"
+
+
 def load_chronos(model: str):
-    """The pipeline, on the CPU. Needs chronos-forecasting (and boto3 for an s3:// model)."""
+    """The pipeline, on the CPU. Needs chronos-forecasting, and boto3 and requests for an s3://
+    model. A missing one is named before anything is downloaded."""
+    import importlib
+
+    needed = ["chronos", *(["boto3", "requests"] if str(model).startswith("s3://") else [])]
+    for name in needed:
+        try:
+            importlib.import_module(name)
+        except ImportError as e:
+            raise ImportError(
+                f"{name} is not installed: run with `uv run {CHRONOS_FLAGS} ...`"
+            ) from e
     from chronos import BaseChronosPipeline
 
     return BaseChronosPipeline.from_pretrained(model, device_map="cpu")

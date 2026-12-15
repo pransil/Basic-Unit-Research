@@ -187,3 +187,16 @@ def test_run_protocol_runs_onenet_on_a_csv(tmp_path, monkeypatch):
     monkeypatch.setitem(sota.SETTINGS, "onenet", sota.SETTINGS["onenet"] | {"seq_len": 8})
     row = run_protocol(f, "onenet", target="OT", seed=0)
     assert row["rows scored"] == 119 and np.isfinite(row["mse"])
+
+
+@pytest.mark.parametrize("missing", ["chronos", "boto3", "requests"])
+def test_load_chronos_names_the_flags_it_needs(monkeypatch, missing):
+    """An s3:// model needs chronos-forecasting, boto3 and requests; the error says how to add
+    them, before anything is downloaded."""
+    import sys
+
+    from basic_units.sota import load_chronos
+
+    monkeypatch.setitem(sys.modules, missing, None)  # makes `import <missing>` fail
+    with pytest.raises(ImportError, match="--with requests"):
+        load_chronos("s3://autogluon/chronos-2")
