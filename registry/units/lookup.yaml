@@ -1,0 +1,35 @@
+name: lookup
+what: A lookup table on symbols. The last k symbols name a context; it keeps the running
+  mean and spread of what followed, shrunk toward the overall mean (empirical Bayes).
+file: basic_units/units/lookup.py
+variants:
+  levels: on each channel's own rounded levels
+  cell: on the brightest channel of the group (groups of 2 or more)
+suits:
+- the ball on the retina (cell variant, last 4 cells)
+- channels decided by a short symbol context
+strengths:
+- At the oracle on the ball even with kicks, with the last 4 cells (experiments/2026-12-14-new-units.md,
+  full world, retina 1.006 x oracle).
+- 'In the router it takes 0.99 of the ball''s weight and makes the ball exact: kick
+  0.99 to 1.00 (experiments/2026-12-14-units-in-router.md).'
+- Chosen by utility for the retina (cell variant) in 8 of 10 runs of generation 0
+  in each of four worlds, 10 of 10 once inherited (experiments/2026-12-14-select-by-utility.md).
+weaknesses:
+- Breaks when the lamps carry noise of 0.1, because the symbolizer does (experiments/2026-12-14-new-units.md).
+- Mean error in the router barely moves without it (0.0300 vs 0.0299, 4 of 5 seeds): the
+    ball is a tiny share of the error.
+- 'The ''levels'' variant on wide groups is costly: one context table per channel.'
+- On the lamps (levels variant, 3-4 of 10 runs of generation 0) it lowers squared
+  error but splits motifs less well than the counting model (experiments/2026-12-14-select-by-utility.md).
+evidence:
+- experiments/2026-12-14-new-units.md
+- experiments/2026-12-14-units-in-router.md
+- experiments/2026-12-14-select-by-utility.md
+retest_when:
+- code_changed: basic_units/units/lookup.py
+  sha256: b93b729b25cb4089e7c1d665a26a0e712f98db8e04eec3f9ccda397673d324b7
+- code_changed: basic_units/units/symbols.py
+  sha256: 3c4b31a9198f58407f09b0b7b0b17c16af60730158326db3f892d7cf72fb2596
+- note: A symbolizer that survives noise, or a world where the ball's context is longer
+    than 4 cells.

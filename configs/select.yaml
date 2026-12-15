@@ -1,0 +1,6 @@
+# configs/units.yaml with the new units placed on channels by utility instead of by hand
+# (selection.py): a trial every 24,000 steps, the first after 2,000, each 6,000 steps long.
+# Nothing inherited: generation 0. experiments/2026-12-14-select-by-utility.md.
+base: units.yaml
+levels:
+  select: {warmup: 2000, every: 24000, window: 6000, min_gain: 0.0005, price: 0.001, start: null}

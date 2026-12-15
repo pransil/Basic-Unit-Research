@@ -237,6 +237,8 @@ class Levels:
         self.cover = np.stack(  # level by channel: False where a level says nothing (tools.py)
             [getattr(v, "covers", np.ones(n_obs, dtype=bool)) for v in levels]
         )
+        self.selector = None  # optional: places tools on channels by utility (selection.py)
+        self.last = None  # the last combined prediction
         if not self.cover.all():
             if not hasattr(control, "cover"):
                 raise ValueError("levels that cover only some channels need a control that knows")
@@ -284,6 +286,8 @@ class Levels:
                     level.focus = self.control.trust[k]
                     if getattr(level, "seeks", False):
                         level.focus = np.maximum(level.focus, self.control.surprise)
+        if self.selector is not None:
+            self.selector.observe(obs)
         self.parts = np.stack(
             [
                 level.step(obs, to_learn) if on else np.zeros(len(obs))
@@ -293,7 +297,22 @@ class Levels:
         self._started = True
         self.weights = self.control.value(self._features())
         self._logged.append(self.weights.mean(1))
-        return (self.weights * self.parts).sum(0)
+        self.last = (self.weights * self.parts).sum(0)
+        return self.last
+
+    def set_cover(self, level: int, covers: np.ndarray, before: np.ndarray) -> None:
+        """While running: level `level` now covers `covers` (it covered `before`)."""
+        if not hasattr(self.control, "admit"):
+            raise ValueError("changing what a level covers needs a control that can admit it")
+        gained, lost = np.flatnonzero(covers & ~before), np.flatnonzero(before & ~covers)
+        if len(gained):
+            self.control.admit(level, gained)
+        if len(lost):
+            self.control.retire(level, lost)
+        self.cover = self.control.cover
+        gate = getattr(self.control, "gate", None)
+        if gate is not None:
+            gate.cover = self.cover
 
     def _features(self) -> np.ndarray:
         """What learned control sees: every level's last error in units of the usual one, cut off at

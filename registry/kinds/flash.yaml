@@ -1,0 +1,26 @@
+name: flash
+inherit: []
+generations:
+- generation: 0
+  date: '2026-12-14'
+  runs: 4
+  from:
+  - 20261214T183525Z-select-events-s0-0fc346
+  groups: 36
+  placed:
+    pairer/only:
+    - 6
+    - 36
+    counts/levels:
+    - 4
+    - 36
+    bank/only:
+    - 2
+    - 36
+    change/only:
+    - 1
+    - 36
+  inherit: []
+  why: 'inherit what the selector placed on more than half of the 36 groups of kind
+    ''flash'' over 4 runs: nothing did. Inheritance is a start only: every trial still
+    tests and may drop it.'

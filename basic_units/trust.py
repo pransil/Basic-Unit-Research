@@ -199,6 +199,20 @@ class TrustControl:
         self.trust = value / value.sum(0)  # in hindsight: after the last error was seen
         self.ahead = self.trust.copy()  # for the next step, before its error is seen
 
+    def admit(self, tool: int, channels, share: float = 0.05) -> None:
+        """While running: let `tool` cover `channels` from now on, starting with this share of the
+        trust there. What it is known for there is still learned from the evidence."""
+        self._cover[tool, channels] = True
+        self.trust[tool, channels] = share
+        self.trust[:, channels] /= self.trust[:, channels].sum(0)
+        self._pairs = None
+
+    def retire(self, tool: int, channels) -> None:
+        """While running: `tool` no longer covers `channels`."""
+        self._cover[tool, channels] = False
+        self.trust[tool, channels] = 0.0
+        self._pairs = None
+
     def _sizes(self) -> np.ndarray:
         """Usual squared error per tail, tool and channel. The first guess, the usual error of the
         whole prediction, counts as two steps."""
@@ -264,8 +278,12 @@ class TrustControl:
         self._count = self._count * fade + self.trust
 
     def value(self, features: np.ndarray | None) -> np.ndarray:
-        self.trust = self.trust * self._usable()
-        self.trust /= self.trust.sum(0)
+        usable = self._usable()
+        self.trust = self.trust * usable
+        total = self.trust.sum(0)
+        self.trust = np.where(
+            total > 0, self.trust / np.maximum(total, 1e-300), usable / usable.sum(0)
+        )
         self._pairs = self._joint()  # kept: the next error is weighed against it
         self.ahead = self._pairs.sum(0)
         if self.gate is None:

@@ -1,0 +1,19 @@
+name: persistence
+what: Predicts the last value. The baseline every tool is measured against (eval.Persistence).
+file: basic_units/eval.py
+variants:
+  only: every channel
+suits:
+- quiet channels
+- flash channels on their quiet steps
+strengths:
+- Exactly right on the quiet steps of a flash channel, at no cost.
+weaknesses:
+- The router trusts it over the pairer on flash channels (0.96 vs 0.01 of an effect's
+  weight without the learned gate), although it is the worst tool there (experiments/2026-12-14-units-in-router.md,
+  seed 0, 20,000 steps).
+evidence:
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- note: Router trust scored in bits rather than squared error, which would stop quiet
+    steps outvoting the flashes.

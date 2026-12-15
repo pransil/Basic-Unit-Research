@@ -42,7 +42,13 @@ class CountModel:
         self._past: deque = deque(maxlen=depth)
         self._looks: dict[tuple, Welford] = {}  # symbol -> observations that showed it
         self._all = Welford(n_obs)
-        self.cost = 10 * (depth + 1) + 4 * n_obs  # per step, besides the dictionary lookups
+        self._n_obs = n_obs
+
+    @property
+    def cost(self) -> int:
+        """Per step: every depth smooths over every symbol seen, and each symbol's look is mixed in."""
+        symbols = len(self._looks) + 1
+        return 10 * (self.depth + 1) * symbols + 4 * self._n_obs * symbols
 
     def _contexts(self) -> list[tuple]:
         past = tuple(self._past)

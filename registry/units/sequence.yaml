@@ -1,0 +1,25 @@
+name: sequence
+what: The PR 9 sequence tool. Learns mainly from the steps on which it was trusted
+  (focus), with a seeker copy that learns from what surprised everyone (levels.py,
+  trust.py).
+file: basic_units/levels.py
+variants:
+  only: every channel
+suits:
+- repeating sequences
+- the shifting channels' sequence phase
+strengths:
+- Part of the PR 9 design that halved the error on the changing channels (0.044 vs
+  0.085, experiments/2026-12-13-combined.md).
+weaknesses:
+- The shifting channels' steady phases stay at the floor PR 9 found for its tools;
+  about three quarters of their excess (experiments/2026-12-14-units-in-router.md).
+- 'Re-lock after a sequence returns: steps 2-12 hold 18% of the shifting channels''
+  excess in about 2% of their steps.'
+evidence:
+- experiments/2026-12-13-combined.md
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- code_changed: basic_units/levels.py
+  sha256: 9d43477f827f938a1e7a3fb55fced643f186d2d6b430f69a12e3fe056ee63e99
+- note: A fix for the re-lock (the router weak spot that matters most).

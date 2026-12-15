@@ -27,6 +27,7 @@ import numpy as np
 import torch
 
 from basic_units import eval as ev
+from basic_units import registry
 from basic_units.heralds import Heralds
 from basic_units.levels import (
     GreedyControl,
@@ -35,7 +36,8 @@ from basic_units.levels import (
     RecordControl,
     RunningAverage,
 )
-from basic_units.tools import UNITS, make_unit_tool
+from basic_units.selection import Selector
+from basic_units.tools import UNITS, make_group_tool, make_unit_tool
 from basic_units.trust import Nothing, OwnHistory, Rest, TrustControl
 from basic_units.units import precision as precision_module
 from basic_units.units import slow as slow_module
@@ -224,6 +226,13 @@ def _slow(cfg: dict, n_obs: int, **changes) -> SlowUnit:
     return SlowUnit(n_obs, **{**cfg["slow"], **changes}, precision=precision)
 
 
+def unit_tool(name: str, cfg: dict, groups: dict, n_obs: int):
+    """A new unit as a tool: on the groups of `levels.units`, or placed by utility if `select`."""
+    if cfg["levels"]["select"]:
+        return make_group_tool(name, cfg, groups, n_obs)
+    return make_unit_tool(name, cfg, groups, n_obs)
+
+
 def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
     c = cfg["levels"]
     groups = layout(cfg["world"]) if set(use) & set(UNITS) else {}
@@ -245,7 +254,7 @@ def _make_levels(use: list[str], cfg: dict, n_obs: int) -> list:
         "linear": lambda: ev.LinearAR(n_obs, c["order"], cfg["linear_ar"]["ridge"]),
         "small": lambda: _slow(cfg, n_obs, hidden=c["small_hidden"]),
         "full": lambda: _slow(cfg, n_obs),
-    } | {name: (lambda name=name: make_unit_tool(name, cfg, groups, n_obs)) for name in UNITS}
+    } | {name: (lambda name=name: unit_tool(name, cfg, groups, n_obs)) for name in UNITS}
     if unknown := set(use) - set(make):
         raise ValueError(f"unknown level {sorted(unknown)} (known: {list(make)})")
     # the full unit is made first, so its random start does not depend on the other levels
@@ -278,6 +287,13 @@ def _build_levels(name: str, cfg: dict, n_obs: int) -> Levels | Rest:
         control = _trust(use, cfg, n_obs, learned, heralds=True)
         sees = {"sees_state": c["sees_state"]}
         first = Levels(levels, n_obs, "mixture", control, names=use, **sees)
+        if c["select"]:
+            groups = {g: list(range(s.start, s.stop)) for g, s in layout(cfg["world"]).items()}
+            sel = dict(c["select"])
+            if isinstance(sel.get("start"), str):  # "registry", or the path of a record
+                root = registry.ROOT if sel["start"] == "registry" else sel["start"]
+                sel["start"] = registry.start(root)
+            first.selector = Selector(first, groups, **sel)
         if not c["rest"]:
             return first
         more, whole = ["nothing", *c["rest"]], first

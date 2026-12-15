@@ -110,3 +110,55 @@ def make_unit_tool(name: str, cfg: dict, groups: dict[str, slice], n_obs: int) -
         return UnitTool(PerChannel(lambda: ChangeDetector(1, **settings), len(cs)), n_obs, cs, cs)
     cs = pick(u["watch"], groups)
     return UnitTool(Pairer(n_obs, cs, threshold=u["threshold"]), n_obs, None, cs)
+
+
+# ---------------------------------------------------------------- placed by utility (selection.py)
+
+
+def make_group_tool(name: str, cfg: dict, groups: dict[str, slice], n_obs: int):
+    """The unit `name` with a place on every group of channels, for the Selector to fill."""
+    from basic_units.selection import GroupTool
+
+    if name not in UNITS:
+        raise ValueError(f"unknown unit {name!r} (known: {list(UNITS)})")
+    u = cfg["levels"]["units"][name]
+    gs = {g: list(range(s.start, s.stop)) for g, s in groups.items() if s.stop > s.start}
+    if name in ("lookup", "counts"):
+        variants = {g: ["levels", "cell"] if len(cs) >= 2 else ["levels"] for g, cs in gs.items()}
+
+        def make(group, variant):
+            n = len(gs[group])
+            cell = variant == "cell"
+            symbols = Symbolizer(
+                slice(0, n) if cell else None, None if cell else slice(0, n), u["bins"]
+            )
+            if name == "lookup":
+                return LookupTable(n, symbols, history=u["history"])
+            return CountModel(n, symbols, depth=u["depth"])
+
+        return GroupTool(name, n_obs, gs, variants, make=make)
+    only = {g: ["only"] for g in gs}
+    if name == "change":
+        settings = {"hazard": u["hazard"], "max_run": u["max_run"]}
+
+        def make(group, variant):
+            return PerChannel(lambda: ChangeDetector(1, **settings), len(gs[group]))
+
+        return GroupTool(name, n_obs, gs, only, make=make)
+    feed: list[int] = []
+
+    def flash_only(groups_, variants_, kinds, flash):
+        feed.extend(flash)
+        if name == "bank":
+            return groups_, variants_
+        keep = {g: cs for g, cs in groups_.items() if kinds.get(g) == "flash"}
+        return keep, {g: variants_[g] for g in keep}
+
+    def shared(groups_):
+        channels = [c for cs in groups_.values() for c in cs]
+        if name == "bank":
+            taus = log_taus(1, u["longest"], u["taus"])
+            return DecayBank(n_obs, taus, targets=channels, inputs=feed, order=u["order"])
+        return Pairer(n_obs, channels, threshold=u["threshold"])
+
+    return GroupTool(name, n_obs, gs, only, shared=shared, prepare=flash_only)

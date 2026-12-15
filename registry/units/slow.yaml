@@ -1,0 +1,22 @@
+name: slow
+what: The slow unit. A leaky-integrator RNN trained online by truncated backprop through
+  time (SPEC §4.1).
+file: basic_units/units/slow.py
+variants:
+  only: every channel
+suits:
+- rules that need state over tens of steps
+strengths:
+- By design (SPEC §4.1) it holds state for about tau steps per unit, which the other
+  tools of the first round lack apart from the decay bank; no experiment here has
+  isolated what that is worth.
+weaknesses:
+- Does not learn the echo rule well; echo and regime hold most of the error the router
+  cannot move (experiments/2026-12-14-units-in-router.md).
+- About 3.1 ms per step in a trial.
+evidence:
+- experiments/2026-12-14-units-in-router.md
+retest_when:
+- code_changed: basic_units/units/slow.py
+  sha256: 43f66fc1e0735bbbe33a427ec5b5bba854f77f6825bcaacb5c4006994c34d489
+- note: A world where echo or regime error is the target of the next milestone.

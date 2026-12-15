@@ -1,0 +1,21 @@
+name: hazard
+what: The chance, each step, that an effect comes now given how long ago its cue was.
+  Log delay with a normal-gamma posterior, a beta on effects never coming, a base
+  rate.
+file: basic_units/units/hazard.py
+variants: {}
+suits:
+- a known cue-effect pair; in the router only inside the pairer
+strengths:
+- 98 to 100% of the oracle's bits per event at delays 3 to 3,000, with or without
+  omitted effects (experiments/2026-12-14-new-units.md).
+- Beats the repo's timer, which loses 0.8 bits per event once 30% of effects never
+  come.
+weaknesses:
+- Must be told the cue and effect; not a tool of its own in the router.
+evidence:
+- experiments/2026-12-14-new-units.md
+retest_when:
+- code_changed: basic_units/units/hazard.py
+  sha256: 9370690c960a4715218e9fd718090cbf7309829fa64870e7dab30b8f514391aa
+- note: Effects that depend on more than one cue, or delays that drift.

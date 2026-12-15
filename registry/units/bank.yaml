@@ -1,0 +1,30 @@
+name: bank
+what: A fixed bank of decay filters (gamma chains at log-spaced taus) read out by
+  recursive least squares.
+file: basic_units/units/decay_bank.py
+variants:
+  only: 'one bank, fed by the lamps and every flash channel (selection: fed by the
+    flash channels found)'
+suits:
+- effects that follow cues at short delays
+- slow means
+strengths:
+- 74% of the oracle's bits at delay 30 (experiments/2026-12-14-new-units.md).
+- 'In the router it halves the effects'' error together with the pairer; either alone
+  gets most of the way (without bank: effects 0.0037 to 0.0055).'
+weaknesses:
+- Fades with the delay - 36% of the oracle's bits at 300, 4% at 3,000.
+- Predicts about the mean on the shifting channels, and so takes a third of the weight
+  in their chance phases; pick-up looks 3 to 9 times slower counted strictly (experiments/2026-12-14-units-in-router.md).
+- Overlaps with the pairer on the effects.
+- Selection places it on cue 0 (7 and 6 of 10 runs), not on the effects it was meant
+  to help (experiments/2026-12-14-select-by-utility.md).
+evidence:
+- experiments/2026-12-14-new-units.md
+- experiments/2026-12-14-units-in-router.md
+- experiments/2026-12-14-select-by-utility.md
+retest_when:
+- code_changed: basic_units/units/decay_bank.py
+  sha256: 7a429dd5a00651ca5f4d4f7ced8f43bb4cc666583a22fb8a79161be74cffe7e9
+- note: Long delays (300 and more) matter in a world, or the pairer is dropped from
+    the effects.
