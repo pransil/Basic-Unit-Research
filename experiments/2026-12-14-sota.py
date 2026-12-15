@@ -5,7 +5,7 @@
         [systems: chronos,onenet] [worlds: shift,events,levels,phase1]
     (same prefix) python experiments/2026-12-14-sota.py data <csv> <target> [systems]
 
-worlds  Chronos-2 and OneNet on our four worlds, scored like the panel of
+worlds  Chronos and OneNet on our four worlds, scored like the panel of
         experiments/2026-12-14-baselines.py (same worlds, seeds, second half), so their rows sit
         next to the panel's. Chronos does not learn: it predicts the second half from context.
         OneNet trains offline on the first half (its own protocol), then learns online.
@@ -13,8 +13,9 @@ data    the online forecasting protocol (basic_units/sota.py) on a public series
         with target OT (from the ETDataset repo) or weather.csv with target OT. Systems default to
         all in sota.SETTINGS. Add `univariate` after the target for the target column alone.
 
-Chronos-2's weights download on first use from Hugging Face ("amazon/chronos-2"). For the s3://
-copy instead, set SETTINGS["chronos"]["model"] and add `--with boto3 --with requests`. OneNet's code comes from the
+The Chronos weights download on first use from Hugging Face: "amazon/chronos-3-mini" by default,
+or the model in $CHRONOS_MODEL (e.g. CHRONOS_MODEL=amazon/chronos-2). An s3:// model also needs
+`--with boto3 --with requests`. OneNet's code comes from the
 fork pransil/OneNet at the commit reviewed on 2026-12-15 (65eed9d); it never touches the network.
 Results go to a run dir.
 """

@@ -11,8 +11,8 @@ run_protocol       the online forecasting protocol of FSNet, OneNet and CEP: z-s
                    one step ahead and learned from; MSE over all channels and over the target
 
 Chronos is not a dependency of the project. The script loads it with
-`uv run --with chronos-forecasting ...`, and the model from Hugging Face ("amazon/chronos-2"; chronos
-3.0 calls its s3:// copy deprecated). An s3:// model also needs `--with boto3 --with requests`, which
+`uv run --with chronos-forecasting ...` (3.0 or later), and the model from Hugging Face: by default
+"amazon/chronos-3-mini", or any other Chronos model named in $CHRONOS_MODEL (e.g. amazon/chronos-2). An s3:// model also needs `--with boto3 --with requests`, which
 chronos does not install. This module only needs an object with its
 `predict_quantiles(inputs, prediction_length, quantile_levels)`.
 """
@@ -41,7 +41,13 @@ SETTINGS = {
     "gru": {"hidden": 128, "window": 16, "lr": 3e-4},
     "lstm": {"hidden": 128, "window": 16, "lr": 3e-4},
     "router": {"config": "configs/combined.yaml"},  # PR 9's tools: no unit needs channel kinds
-    "chronos": {"model": "amazon/chronos-2", "context": 512, "batch": 64},
+    # Chronos-3 mini (46M): Amazon's card calls it more accurate than Chronos-2 on fev-bench, GIFT-Eval
+    # and TIME (self-reported) and suited to CPUs; $CHRONOS_MODEL picks another, e.g. amazon/chronos-2
+    "chronos": {
+        "model": os.environ.get("CHRONOS_MODEL", "amazon/chronos-3-mini"),
+        "context": 512,
+        "batch": 64,
+    },
     # main.py and run.sh of the OneNet fork; `root` from $ONENET_ROOT
     "onenet": {"seq_len": 60, "lr": 1e-3, "lr_w": 1e-3, "lr_bias": 1e-3, "epochs": 3},
 }

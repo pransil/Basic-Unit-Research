@@ -200,3 +200,16 @@ def test_load_chronos_names_the_flags_it_needs(monkeypatch, missing):
     monkeypatch.setitem(sys.modules, missing, None)  # makes `import <missing>` fail
     with pytest.raises(ImportError, match="--with requests"):
         load_chronos("s3://autogluon/chronos-2")
+
+
+def test_the_chronos_model_defaults_to_chronos_3_mini_and_can_be_chosen(monkeypatch):
+    import importlib
+
+    import basic_units.sota as sota
+
+    monkeypatch.delenv("CHRONOS_MODEL", raising=False)
+    assert importlib.reload(sota).SETTINGS["chronos"]["model"] == "amazon/chronos-3-mini"
+    monkeypatch.setenv("CHRONOS_MODEL", "amazon/chronos-2")
+    assert importlib.reload(sota).SETTINGS["chronos"]["model"] == "amazon/chronos-2"
+    monkeypatch.delenv("CHRONOS_MODEL")
+    importlib.reload(sota)
