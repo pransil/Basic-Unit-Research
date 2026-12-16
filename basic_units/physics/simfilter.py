@@ -19,7 +19,8 @@ Pieces:
   PushActor  push hypotheses: strike the box nearest the pusher with an impulse toward a point near the middle;
              the timing is a hazard, a base rate plus a bump after herald flashes whose delay and follow rate are
              learned from a velocity-jump detector (not from the filter's own detections, which miss)
-  SimFilter  the filter: propose, step, weigh, reset on surprise (NIS above `lost`), resample
+  SimFilter  the filter: propose, step, weigh, reset on surprise (NIS above `lost`, or the best particle off by
+             more than `bias` on `persist` seen steps in a row), resample and roughen
 
 The world's constants (impulse, aim, base rate) are arguments of PushActor, not globals; an experiment that hides
 them must say what it passes.
@@ -45,6 +46,8 @@ EFF = (
 JUMP = (
     0.3  # m/s: a seen velocity change this large between two seen steps is a push (C2's detector)
 )
+DEFENSIVE = 1e-3  # share of the broad density in log_density (P1's and C1's bits)
+BROAD = -2 * math.log(2 * HALF) - (math.log(2 * math.pi * 0.25))  # log density of the broad part
 _INIT = False
 
 
@@ -54,6 +57,27 @@ class Prediction(NamedTuple):
     particles: np.ndarray  # boxes, N, 4
     weights: np.ndarray  # boxes, N, summing to 1 per box
     push: np.ndarray  # boxes: weight of particles that pushed in the last 3 steps
+
+    def log_density(self, row, defensive: float = DEFENSIVE) -> np.ndarray:
+        """Log density (nats) of each box's reading in a sensor row under this mixture: every particle a Gaussian
+        with the sensor's sd on x, y, vx, vy, mixed with a defensive share of a broad density (uniform over the
+        table, N(0, 0.25) on each velocity), as P1's and C1's bits. NaN for a hidden box. Bits = -value / ln 2."""
+        row = np.asarray(row, float)
+        out = np.full(len(self.weights), np.nan)
+        norm = -np.log(SD * math.sqrt(2 * math.pi)).sum()
+        for b in range(len(self.weights)):
+            y = row[4 * b : 4 * b + 4]
+            if np.isnan(y).any():
+                continue
+            ll = -(((y - self.particles[b]) / SD) ** 2).sum(1) / 2 + norm
+            with np.errstate(divide="ignore"):
+                mix = np.logaddexp.reduce(np.log(self.weights[b]) + ll)
+            out[b] = (
+                mix
+                if defensive == 0
+                else np.logaddexp(math.log(1 - defensive) + mix, math.log(defensive) + BROAD)
+            )
+        return out
 
 
 def importance_log_weights(pushed, near, hazard: float, eps: float) -> np.ndarray:
@@ -207,8 +231,11 @@ class SimFilter:
         seed: int,
         theta: Theta,
         actor: PushActor | None = None,
-        jitter: float = 0.04,
+        jitter: float = 0.01,
         lost: float = 200.0,
+        rough: float = 0.0005,
+        bias: float = 25.0,
+        persist: int = 3,
         substeps: int = 10,
         occluder=(0.05, 0.17),
     ):
@@ -220,6 +247,10 @@ class SimFilter:
             _INIT = True
         self.B, self.n, self.theta, self.actor = boxes, particles, theta, actor
         self.jitter, self.lost, self.occluder = jitter, lost, occluder
+        self.rough, self.bias, self.persist = rough, bias, persist
+        self._far = np.zeros(
+            boxes, int
+        )  # seen steps in a row on which even the best particle is > bias off
         self.rng = np.random.default_rng(seed)
         self.rng_forecast = np.random.default_rng(
             10**6 + seed
@@ -356,7 +387,12 @@ class SimFilter:
             if np.isnan(y).any():
                 continue
             nis = (((y - pred.mean[b]) ** 2) / pred.var[b]).sum()
-            if nis > self.lost:  # lost: half the particles re-seeded at what is seen
+            best = ((((y - self._x(b)) / SD) ** 2).sum(1)).min()
+            self._far[b] = self._far[b] + 1 if best > self.bias else 0
+            # lost: a reading far outside the cloud, or one that even the best particle has missed by more than
+            # `bias` (chi-square, 4 dims) on `persist` seen steps in a row (a cloud collapsed in the wrong place)
+            if nis > self.lost or self._far[b] >= self.persist:
+                self._far[b] = 0
                 idx = np.flatnonzero(self.rng.random(self.n) < 0.5)
                 self._place(b, idx, y + SD * self.rng.normal(size=(len(idx), 4)))
                 self.logw[b, idx] = self.logw[b].max()
@@ -366,19 +402,25 @@ class SimFilter:
             w = np.exp(self.logw[b] - self.logw[b].max())
             w /= w.sum()
             if 1 / (w**2).sum() < self.n / 2:
-                idx = self.rng.choice(self.n, self.n, p=w)
-                e = self.env[b]
-                q, v = (
-                    self.boxes[b].get_qpos().numpy()[e],
-                    self.boxes[b].get_dofs_velocity().numpy()[e],
-                )
-                self.boxes[b].set_qpos(torch.tensor(q[idx]), envs_idx=e, zero_velocity=False)
-                self.boxes[b].set_dofs_velocity(torch.tensor(v[idx]), envs_idx=e)
-                self.since_push[b] = self.since_push[b, idx]
-                self.theta.resampled(b, idx, self.rng)
-                if self.theta.kind == "learned":
-                    self._set_friction(b)
-                self.logw[b] = 0
+                self._resample(b, w)
+
+    def _resample(self, b: int, w: np.ndarray) -> None:
+        """Multinomial resampling of box b, then roughening: each copy's position moved by N(0, rough) so that a
+        cloud at rest keeps a spread and cannot collapse onto one point."""
+        idx = self.rng.choice(self.n, self.n, p=w)
+        e = self.env[b]
+        q, v = (
+            self.boxes[b].get_qpos().numpy()[e][idx],
+            self.boxes[b].get_dofs_velocity().numpy()[e][idx],
+        )
+        q[:, :2] = np.clip(q[:, :2] + self.rough * self.rng.normal(size=(self.n, 2)), -LIM, LIM)
+        self.boxes[b].set_qpos(torch.tensor(q), envs_idx=e, zero_velocity=False)
+        self.boxes[b].set_dofs_velocity(torch.tensor(v), envs_idx=e)
+        self.since_push[b] = self.since_push[b, idx]
+        self.theta.resampled(b, idx, self.rng)
+        if self.theta.kind == "learned":
+            self._set_friction(b)
+        self.logw[b] = 0
 
     def _learn(self, row) -> None:
         """The jump detector, the closed-form parameters and the actor's hazard, from row t."""

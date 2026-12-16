@@ -13,6 +13,8 @@ import pytest
 gs = pytest.importorskip("genesis")
 
 from basic_units.physics.simfilter import (  # noqa: E402
+    SD,
+    Prediction,
     PushActor,
     SimFilter,
     Theta,
@@ -81,7 +83,8 @@ def test_a_forecast_leaves_the_filter_as_it_was_and_uses_its_own_random_stream()
         if t == 25:
             fc = f1.forecast((3, 5))
             assert set(fc) == {3, 5} and fc[5].particles.shape == (B, 8, 4)
-    assert np.array_equal(p1.mean, p2.mean)
+    # Genesis restores a saved state to float32 rounding (measured about 1e-9 m), not always bit for bit
+    assert np.allclose(p1.particles, p2.particles, rtol=0, atol=1e-7)
 
 
 def test_the_reset_is_gated_by_the_innovation_alone():
@@ -111,3 +114,47 @@ def test_the_push_actor_proposes_only_for_the_box_nearest_the_pusher():
         f.step(o)
     # the pusher sits at (0.45, 0): box 1 at (0.3, 0.3) is nearer than box 0 at (-0.2, 0)
     assert f.last_pushed[1].any() and not f.last_pushed[0].any()
+
+
+def test_log_density_is_the_defended_mixture_density_and_nan_for_a_hidden_box():
+    parts = np.zeros((2, 2, 4))
+    parts[0, 1, 0] = 0.01
+    w = np.array([[0.5, 0.5], [1.0, 0.0]])
+    p = Prediction(parts.mean(1), np.ones((2, 4)), parts, w, np.zeros(2))
+    row = np.full(4 * 2 + 5, np.nan)
+    row[0:4] = 0.0
+    ld = p.log_density(row, defensive=0.0)
+    assert np.isnan(ld[1])
+    norm = -np.log(SD * np.sqrt(2 * np.pi)).sum()
+    by_hand = np.log(0.5 + 0.5 * np.exp(-((0.01 / SD[0]) ** 2) / 2)) + norm
+    assert ld[0] == pytest.approx(by_hand)
+    far = row.copy()
+    far[0] = 0.4  # far from every particle: the defensive share sets a floor
+    assert p.log_density(far)[0] > p.log_density(far, defensive=0.0)[0]
+
+
+def test_resampling_roughens_positions_so_no_two_particles_coincide():
+    f = SimFilter(B, particles=8, seed=4, theta=Theta.fixed(B, 0.2, 0.175), rough=0.001)
+    f.step(stream(1)[0])
+    w = np.zeros(8)
+    w[0] = 1.0  # every copy comes from particle 0
+    f._resample(0, w)
+    xy = f._x(0)[:, :2]
+    assert len(np.unique(xy[:, 0])) == 8
+    assert np.abs(xy - xy.mean(0)).max() < 0.006  # a few roughening sd, not a re-seed
+
+
+def test_a_persistent_five_sigma_bias_at_rest_re_seeds_the_cloud():
+    """C1-review-2 section 3: a cloud collapsed in the wrong place, where NIS stays far below `lost`."""
+    obs = np.zeros((60, 4 * B + 5))
+    obs[:, 0:2] = [-0.2, 0.0]
+    obs[:, 4:6] = [0.3, 0.3]
+    obs[:, 4 * B : 4 * B + 2] = [0.45, 0.0]
+    f = SimFilter(B, particles=8, seed=5, theta=Theta.fixed(B, 0.2, 0.175))
+    for o in obs[:30]:
+        f.step(o)
+    obs[30:, 0] += 5 * SD[0]  # the box is 15 mm from where the cloud sits, at rest
+    for o in obs[30:]:
+        p = f.step(o)
+    assert f.resets[0] >= 1
+    assert abs(p.mean[0, 0] - obs[-1, 0]) < 2 * SD[0]
