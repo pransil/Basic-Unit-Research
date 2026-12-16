@@ -15,3 +15,6 @@ __pycache__/
 *.pt
 *.ckpt
 *.npz
+
+# Experiment outputs (runs live outside git; copies under architecture-reviews/proposals/P2-pilot/)
+out/
