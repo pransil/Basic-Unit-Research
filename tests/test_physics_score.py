@@ -47,3 +47,40 @@ def test_after_push_counts_one_step():
     w = tiny_world()
     r = score.score(w, persistence(w["obs"]), start=0.0)
     assert r["pos/after_push/n"] == 2  # x and y of the one push row
+
+
+def v2_world(T=60):
+    rng = np.random.default_rng(1)
+    names = [f"box0_{k}" for k in ("x", "y", "yaw", "vx", "vy", "wz")]
+    obs = np.cumsum(rng.normal(0, 0.01, (T, 6)), 0).astype(np.float32)
+    return dict(obs=obs, names=np.array(names), push_t=np.array([30]), collide_t=np.array([40]))
+
+
+def test_v2_groups_are_scored():
+    w = v2_world()
+    r = score.score(w, persistence(w["obs"]), start=0.0)
+    for g in ("pos", "vel", "yaw", "spin"):
+        assert abs(r[f"{g}/all/vs_persist"] - 1) < 1e-9
+    assert r["pos/after_collision/n"] == 2
+
+
+def test_yaw_error_wraps_at_a_quarter_turn():
+    w = v2_world()
+    w["obs"][:, 2] = np.pi / 4 - 0.01
+    pred = np.roll(w["obs"], -1, 0).copy()
+    pred[:, 2] = -np.pi / 4 + 0.01  # 0.02 rad away across the wrap, not almost pi/2
+    r = score.score(w, pred, start=0.0)
+    assert abs(r["yaw/all/rmse_mm"] - 20.0) < 1e-3  # reported in mrad for yaw
+
+
+def test_with_a_budget_persistence_carries_what_the_learner_saw():
+    w = v2_world()
+    seen = np.ones_like(w["obs"], bool)
+    seen[20:40, :] = False  # the learner did not read the box for 20 steps
+    learner = w["obs"].copy()
+    learner[~seen] = np.nan
+    r = score.score(w, persistence(learner), start=0.0, seen=seen)
+    assert abs(r["pos/all/vs_persist"] - 1) < 1e-9
+    assert r["pos/unread/n"] == 2 * 20  # targets at 21..40 predicted from a row not read
+    full = score.score(w, persistence(w["obs"]), start=0.0)
+    assert r["pos/all/rmse_mm"] > full["pos/all/rmse_mm"]

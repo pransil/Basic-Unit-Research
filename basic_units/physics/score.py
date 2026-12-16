@@ -1,4 +1,4 @@
-"""Shared scorer for table_world streams, version 2. pred[t] predicts obs[t + 1]; NaN in pred = missing.
+"""Shared scorer for table_world streams, version 3 (v2 worlds: yaw, spin, collisions, a sensing budget). pred[t] predicts obs[t + 1]; NaN in pred = missing.
 
 Per group (box positions, box velocities), pooled over the group's columns and over values seen at t + 1:
   rmse_mm      root mean squared error, mm (positions) or mm/s (velocities). Sensor noise alone gives
@@ -8,6 +8,9 @@ Per group (box positions, box velocities), pooled over the group's columns and o
                beats persistence.
 for: all steps, steps right after a push (the push acts on t + 1), and values seen at t + 1 but not at t
 (coming out of the occluder; often empty in the second half, when boxes rest).
+Version 3: groups yaw (mrad, compared modulo a quarter turn) and spin (mrad/s) when the world has them; masks
+after_collision (world v2) and unread (readable at t, but not read by the learner: pass `seen`). With `seen`,
+persistence carries the last value the learner read. "_mm" keys are milli-units: mm, mm/s, mrad, mrad/s.
 Version 0 divided by each column's variance, which blew up when a box barely moved (found by P1).
 
     uv run python -m basic_units.physics.score world.npz pred.npy [--from 0.5]   # score the second half by default
@@ -19,37 +22,60 @@ import argparse
 
 import numpy as np
 
+GROUPS = {"pos": ("x", "y"), "vel": ("vx", "vy"), "yaw": ("yaw",), "spin": ("wz",)}
 
-def score(w, pred: np.ndarray, start: float = 0.5) -> dict:
+
+def _err(group: str, a, b):
+    d = a - b
+    if group == "yaw":  # a cube's yaw is read modulo a quarter turn: take the short way round
+        d = (d + np.pi / 4) % (np.pi / 2) - np.pi / 4
+    return d
+
+
+def score(w, pred: np.ndarray, start: float = 0.5, seen: np.ndarray | None = None) -> dict:
+    """seen: (T, D) bool, what the learner read (world v2's sensing budget); default, everything not NaN."""
     obs, names = w["obs"], [str(n) for n in w["names"]]
     T = len(obs)
     t0 = int(start * T)
     tgt, p = obs[t0 + 1 :], pred[t0 : T - 1]
-    pushed = np.zeros(T, bool)
-    pushed[w["push_t"]] = True
-    after = pushed[t0 + 1 :]
-    blind = np.isnan(obs[t0 : T - 1])  # not seen when the prediction was made
-    last = obs.copy()
+    if seen is None:
+        seen = ~np.isnan(obs)
+    learner = np.where(seen, obs, np.nan)
+    marks = {}
+    for label, key in (("after_push", "push_t"), ("after_collision", "collide_t")):
+        if key in w:
+            hit = np.zeros(T, bool)
+            hit[np.asarray(w[key], int)] = True
+            marks[label] = hit[t0 + 1 :]
+    occluded = np.isnan(obs[t0 : T - 1])  # nobody could read it when the prediction was made
+    unread = ~occluded & ~seen[t0 : T - 1]  # readable, but the learner chose not to
+    last = learner.copy()
     for t in range(1, T):
         m = np.isnan(last[t])
         last[t, m] = last[t - 1, m]
     base = last[t0 : T - 1]
     out = {}
-    for group, keys in {"pos": ("x", "y"), "vel": ("vx", "vy")}.items():
+    for group, keys in GROUPS.items():
         cols = [i for i, n in enumerate(names) if n.startswith("box") and n.split("_")[1] in keys]
-        masks = {"all": np.ones_like(after), "after_push": after}
-        for label in ("all", "after_push", "out_of_occluder"):
+        if not cols:
+            continue
+        for label in ("all", *marks, "out_of_occluder", "unread"):
             sq, sq0 = [], []
             for c in cols:
                 ok = ~np.isnan(tgt[:, c]) & ~np.isnan(p[:, c]) & ~np.isnan(base[:, c])
-                ok &= blind[:, c] if label == "out_of_occluder" else masks[label]
-                sq.append((tgt[ok, c] - p[ok, c]) ** 2)
-                sq0.append((tgt[ok, c] - base[ok, c]) ** 2)
+                if label == "out_of_occluder":
+                    ok &= occluded[:, c]
+                elif label == "unread":
+                    ok &= unread[:, c]
+                elif label != "all":
+                    ok &= marks[label]
+                sq.append(_err(group, tgt[ok, c], p[ok, c]) ** 2)
+                sq0.append(_err(group, tgt[ok, c], base[ok, c]) ** 2)
             sq, sq0 = np.concatenate(sq), np.concatenate(sq0)
             n = len(sq)
             out[f"{group}/{label}/rmse_mm"] = 1000 * float(sq.mean()) ** 0.5 if n else float("nan")
             out[f"{group}/{label}/vs_persist"] = (
-                float(sq.mean() / sq0.mean()) if n else float("nan")
+                float(sq.mean() / sq0.mean()) if n and sq0.mean() > 0 else float("nan")
             )
             out[f"{group}/{label}/n"] = n
     return out
