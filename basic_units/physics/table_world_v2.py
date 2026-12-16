@@ -12,7 +12,10 @@ Decided by the user on 2026-12-16 (docs/decisions/2026-12-16-physics-here-and-wo
   (occlusion still applies), and `apply_budget` hides the boxes the learner did not choose: at most BUDGET of
   N_BOXES per step. Pusher and lamps are always read. Score predictions of every box, read or not.
 
-Unchanged from v1.1: table, walls, mass and friction ranges, impulse, lamps, heralds, pusher path, occluder,
+- **More pushes.** Heralds and unannounced pushes come three times as often as in v1, so that boxes move about
+  16% of the time instead of 6%, and what is read matters.
+
+Unchanged from v1.1: table, walls, mass and friction ranges, impulse, lamp rules, herald miss share and delay, pusher path, occluder,
 noise on positions and velocities, dt 0.01 with a 2 ms physics step.
 
     uv run python -m basic_units.physics.table_world_v2 --seed 0 --steps 20000 --out /tmp/world-v2-s0.npz
@@ -33,7 +36,6 @@ from basic_units.physics.table_world import (
     DT,
     HALF,
     HERALD_MISS,
-    HERALD_RATE,
     IMPULSE,
     LAMP0_ON,
     LAMP0_PERIOD,
@@ -44,7 +46,6 @@ from basic_units.physics.table_world import (
     PUSHER_PERIOD,
     PUSHER_RADIUS,
     SUBSTEPS,
-    UNANNOUNCED_RATE,
 )
 
 VERSION = 2
@@ -53,6 +54,10 @@ BUDGET = 2  # boxes read per step
 AIM_AT_BOX = 0.5  # share of pushes aimed at another box
 OFFSET_SD, OFFSET_MAX = 0.008, 0.025  # m, where on the face the pusher strikes, from its centre
 NOISE_YAW, NOISE_WZ = 0.02, 0.2  # rad, rad/s
+# three times v1's push rates: with v1's, boxes rest 94% of the time and a budget of 2 of 5 barely costs
+# persistence anything (position error 4.2 -> 4.3 mm, seed 500); with these, 4.9 -> 5.9 mm overall and
+# 7.4 -> 10.9 mm while boxes move
+HERALD_RATE, UNANNOUNCED_RATE = 3 / 150, 3 / 500
 COLLIDE_SPEED, COLLIDE_GAP = (
     0.05,
     20,

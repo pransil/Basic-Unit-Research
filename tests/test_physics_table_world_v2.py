@@ -5,7 +5,7 @@ import pytest
 
 from basic_units.physics import table_world_v2 as v2
 
-STEPS = 1000  # seed 500 has 6 logged collisions in its first 1,000 steps
+STEPS = 1000  # seed 500 has 15 logged collisions in its first 1,000 steps
 
 
 @pytest.fixture(scope="module")

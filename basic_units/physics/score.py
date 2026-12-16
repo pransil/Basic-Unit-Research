@@ -9,7 +9,7 @@ Per group (box positions, box velocities), pooled over the group's columns and o
 for: all steps, steps right after a push (the push acts on t + 1), and values seen at t + 1 but not at t
 (coming out of the occluder; often empty in the second half, when boxes rest).
 Version 3: groups yaw (mrad, compared modulo a quarter turn) and spin (mrad/s) when the world has them; masks
-after_collision (world v2) and unread (readable at t, but not read by the learner: pass `seen`). With `seen`,
+after_collision (world v2), moving (the box's true speed at t + 1 is over 5 cm/s) and unread (readable at t, but not read by the learner: pass `seen`). With `seen`,
 persistence carries the last value the learner read. "_mm" keys are milli-units: mm, mm/s, mrad, mrad/s.
 Version 0 divided by each column's variance, which blew up when a box barely moved (found by P1).
 
@@ -22,6 +22,7 @@ import argparse
 
 import numpy as np
 
+MOVING = 0.05  # m/s
 GROUPS = {"pos": ("x", "y"), "vel": ("vx", "vy"), "yaw": ("yaw",), "spin": ("wz",)}
 
 
@@ -47,6 +48,12 @@ def score(w, pred: np.ndarray, start: float = 0.5, seen: np.ndarray | None = Non
             hit = np.zeros(T, bool)
             hit[np.asarray(w[key], int)] = True
             marks[label] = hit[t0 + 1 :]
+    if (
+        "true_box" in w
+    ):  # the target's box moves faster than MOVING m/s (per box, so per column below)
+        tb = np.asarray(w["true_box"])
+        vel = tb[:, :, 3:5] if tb.shape[2] == 6 else tb[:, :, 2:4]
+        moving_box = np.linalg.norm(vel, axis=2)[t0 + 1 :] > MOVING
     occluded = np.isnan(obs[t0 : T - 1])  # nobody could read it when the prediction was made
     unread = ~occluded & ~seen[t0 : T - 1]  # readable, but the learner chose not to
     last = learner.copy()
@@ -59,14 +66,24 @@ def score(w, pred: np.ndarray, start: float = 0.5, seen: np.ndarray | None = Non
         cols = [i for i, n in enumerate(names) if n.startswith("box") and n.split("_")[1] in keys]
         if not cols:
             continue
-        for label in ("all", *marks, "out_of_occluder", "unread"):
+        box_of = [int(names[c].split("_")[0][3:]) for c in cols]
+        labels = (
+            "all",
+            *marks,
+            *(("moving",) if "true_box" in w else ()),
+            "out_of_occluder",
+            "unread",
+        )
+        for label in labels:
             sq, sq0 = [], []
-            for c in cols:
+            for c, b in zip(cols, box_of, strict=True):
                 ok = ~np.isnan(tgt[:, c]) & ~np.isnan(p[:, c]) & ~np.isnan(base[:, c])
                 if label == "out_of_occluder":
                     ok &= occluded[:, c]
                 elif label == "unread":
                     ok &= unread[:, c]
+                elif label == "moving":
+                    ok &= moving_box[:, b]
                 elif label != "all":
                     ok &= marks[label]
                 sq.append(_err(group, tgt[ok, c], p[ok, c]) ** 2)

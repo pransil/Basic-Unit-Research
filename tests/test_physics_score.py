@@ -84,3 +84,12 @@ def test_with_a_budget_persistence_carries_what_the_learner_saw():
     assert r["pos/unread/n"] == 2 * 20  # targets at 21..40 predicted from a row not read
     full = score.score(w, persistence(w["obs"]), start=0.0)
     assert r["pos/all/rmse_mm"] > full["pos/all/rmse_mm"]
+
+
+def test_moving_counts_only_values_of_boxes_that_move():
+    w = v2_world()
+    tb = np.zeros((60, 1, 6), np.float32)
+    tb[10:20, 0, 3] = 0.3  # the box moves on rows 10..19
+    w["true_box"] = tb
+    r = score.score(w, persistence(w["obs"]), start=0.0)
+    assert r["pos/moving/n"] == 2 * 10  # targets at rows 10..19, x and y
