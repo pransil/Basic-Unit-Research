@@ -58,3 +58,47 @@ With the Kalman filter as the predictor, the learned reader lowers bits per box-
 ## What would drop the idea
 
 The learned reader is not better than round robin by 2 standard errors in bits, even though the positive control passes. It would also drop if the learned reader is better only by the variance term, that is, if it does not beat the variance reader.
+
+## Amendments before scoring
+
+Written on 2026-12-16 after the tuning runs on seeds 0 to 3 and before any run on seeds 500 to 504. Tuning runs,
+one JSON per run: project files, `architecture-reviews/attention-runs/tuning/`.
+
+1. **The positive control failed at first, so the instrument was fixed.** On seed 0 (6,000 steps) hindsight lost
+   to round robin. Three causes, each fixed:
+    - Hindsight ranked boxes by error in units of their own variance. A box whose prediction had run away got a
+      huge variance, so a small score, and was never read again; and half its picks went to occluded boxes, whose
+      reads return nothing. It now ranks the boxes readable at t by the code length of their true state under the
+      prediction, the metric's own formula.
+    - The Kalman filter's process noise made the variance of an unread box at rest grow fast, which charged every
+      reader for it. A box predicted at rest now gets its own small process noise, `q_rest` = 5e-4 m/s per step
+      (`kalman.Tracker`, `attention.Q_REST`).
+    - The two push metrics counted reads that returned nothing. "Position RMSE within 10 steps after a push" now
+      counts only boxes readable at t + 1, and "share of pushed boxes read within 2 steps" became "mean steps from
+      a push to the first read that returned a reading".
+2. **A second positive control, `lookahead`** (Kalman only): for each box it tries reading and skipping on a copy
+   of the box's filter state and reads where reading most lowers the bits of the next reading. It uses the next
+   reading. After the fixes, on seeds 0 to 3 (20,000 steps), both controls beat round robin: hindsight by 0.354
+   ± 0.030 bits, lookahead by 0.438 ± 0.020 (mean paired difference ± SE). The headroom for any reader is about
+   0.4 bits per box-step.
+3. **The learned reader was redesigned on the tuning seeds.** The logistic reader as first written lost to round
+   robin by 0.49 bits: it added a squared error to a variance, so the surprise term swamped everything. Five
+   designs were tried (all on seeds 0 to 3); the one frozen for scoring is the best of them:
+    - worth of reading b = P(the read returns a reading) * (information + 2 * misfit);
+    - information = 0.5 * sum log2(var / R), from the filter's variance, R the running variance of a box at rest
+      read on the step before;
+    - misfit = bits beyond a calm reading, predicted by online least squares (RLS, forgetting 0.999) on the
+      pre-registered cues, plus "steps since read" and "predicted to move";
+    - P(the read returns a reading) is learned from which reads returned nothing, on soft bins of the predicted x
+      (so it learns where the occluder is), floored at 0.05;
+    - 20% random picks (explore = 0.2; 0.05 was worse).
+   On tuning seeds it is still behind round robin, by 0.15 ± 0.08 bits.
+4. **Two more readers, named now, secondary:**
+    - `stalest_readable`: round robin's rule (read the stalest) weighted by the learned P(the read returns a
+      reading). The only thing it learns is where reads return nothing. Tuning: behind round robin by 0.26 ± 0.16.
+    - `pusher_near`: hand-made, not learned. The stalest boxes plus a bonus of 2 steps for being near the pusher
+      (Gaussian, width 0.1 m). It checks whether the pusher cue carries value. Tuning: ahead of round robin by
+      0.034 ± 0.010 bits. Settings tried: bonus 2 at width 0.1 (kept), bonus 5 at widths 0.1 and 0.05 (both worse).
+5. **What is scored on seeds 500 to 504:** with the Kalman filter, all eight readers; with the joint particle
+   filter (64 particles), round robin, learned and hindsight, as pre-registered. The primary claim, its threshold
+   and the drop rule are unchanged.

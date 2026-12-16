@@ -169,7 +169,7 @@ class JointFilter:
         part = np.concatenate([p, v], 2)  # (K, B, 6)
         var = sd**2 + FLOOR**2
         ll = np.zeros(self.K)
-        nudge = []
+        nudge, reset = [], []
         for b in range(self.B):
             o = reading[b]
             if np.isnan(o).any():
@@ -184,6 +184,7 @@ class JointFilter:
                 xyyaw[:, b] = o[:3] + jit[:, :3]
                 vel[:, b] = o[3:] + jit[:, 3:]
                 self.set_boxes(xyyaw, vel, boxes=[b])
+                reset.append(b)
                 continue
             ll += lb
             nudge.append((b, o))
@@ -194,6 +195,15 @@ class JointFilter:
             self._nudge(nudge, sd**2)
         if self.ess() < self.K / 2:
             self.resample()
+        return reset
+
+    def reading_variance(self, sd: np.ndarray) -> np.ndarray:
+        """Predictive variance of each box's x, y, vx, vy reading: particle spread plus sensor noise, (B, 4)."""
+        p, v = self.boxes()
+        part = np.concatenate([p[..., :2], v[..., :2]], 2)
+        w = self.weights[:, None, None]
+        mean = np.sum(w * part, 0)
+        return np.sum(w * (part - mean) ** 2, 0) + sd[[0, 1, 3, 4]] ** 2 + FLOOR[[0, 1, 3, 4]] ** 2
 
     def _nudge(self, reads, r):
         """Move every particle part of the way to the reading, as a Kalman gain would: weights pick the parameters,
@@ -222,6 +232,17 @@ class JointFilter:
         self.set_boxes(p, v)
         self.roughen()
 
+    def start(self, first: np.ndarray):
+        """first: (B, 6) reading at step 0, NaN rows for boxes not read; unread boxes start anywhere, at rest."""
+        start = np.where(np.isnan(first), 0.0, first)
+        self.set_boxes(start[:, :3], np.zeros((self.B, 3)))
+        unseen = np.isnan(first).any(1)
+        if unseen.any():
+            spread = self.rng.uniform(-0.4, 0.4, (self.K, self.B, 3))
+            p, v = self.boxes()
+            p[:, unseen, :2] = spread[:, unseen, :2]
+            self.set_boxes(p, v)
+
     # ---- a whole stream ---------------------------------------------------------------------------------------
     def run(self, w, obs: np.ndarray | None = None, steps: int | None = None) -> dict:
         """Filter a world-v2 stream. pred[t] predicts obs[t + 1] for every box, read or not."""
@@ -230,15 +251,7 @@ class JointFilter:
         names = [str(n) for n in w["names"]]
         cols = np.array([[names.index(f"box{b}_{k}") for k in v2.FIELDS] for b in range(self.B)])
         sd = np.asarray(w["noise"], float)
-        first = obs[0][cols]
-        start = np.where(np.isnan(first), 0.0, first)
-        self.set_boxes(start[:, :3], np.zeros((self.B, 3)))
-        unseen = np.isnan(first).any(1)
-        if unseen.any():  # anywhere on the table, at rest
-            spread = self.rng.uniform(-0.4, 0.4, (self.K, self.B, 3))
-            p, v = self.boxes()
-            p[:, unseen, :2] = spread[:, unseen, :2]
-            self.set_boxes(p, v)
+        self.start(obs[0][cols])
         pred = np.full((T, obs.shape[1]), np.nan, np.float32)
         ess = np.zeros(T)
         for t in range(1, T):
