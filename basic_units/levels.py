@@ -279,6 +279,14 @@ class Levels:
             final = target - (self.weights * self.parts).sum(0)
             self._usual.update(final**2)
             usual = self._usual.value() + 1e-4
+            if hasattr(self.control, "tool_var"):  # each tool's own variance, inf where none
+                inf = np.full(len(target), np.inf)
+                self.control.tool_var = np.stack(
+                    [np.array(getattr(v, "var", inf), float) for v in self.levels]
+                )
+                self.control.bernoulli = np.array(
+                    [getattr(v, "family", "") == "bernoulli" for v in self.levels]
+                )
             self.control.observe(self.parts, target, without, self._errors, usual)
             targets = without
             for k, level in enumerate(self.levels):

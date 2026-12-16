@@ -76,6 +76,10 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
     hold: 50            # first guess of how many steps a level stays the right one
     tails: [2, 5, 100]  # how little an outlier may say (degrees of freedom); the best is learned
     heralds: null       # {proof: 10, loud: 4}: find flashes that announce a change (heralds.py)
+    scoring: usual      # usual | own | cells: how a tool's prediction is heard (trust.py)
+    floor: 0.001        # cells: least chance any tool gives a cell, spread over the cells
+    values: 16          # cells: a channel with at most this many values is scored on cells
+    warmup: 100         # cells: steps before a channel may count as one with few values
   units:                # the new units as tools of the router, by name in `use` (tools.py).
                         # Channels by group name, * allowed; groups the world lacks are skipped
     lookup: {groups: [retina], history: 4, bins: 5}

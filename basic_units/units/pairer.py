@@ -25,6 +25,8 @@ from basic_units.units.predict import VAR_FLOOR, Prediction, bernoulli_bits
 
 
 class Pairer:
+    family = "bernoulli"  # its mean is the chance of a flash on the next step
+
     def __init__(
         self,
         n_obs: int,

@@ -13,12 +13,16 @@ it was trusted (online expectation-maximisation for a hidden Markov model).
 from __future__ import annotations
 
 from collections import deque
-from math import lgamma, log
+from math import lgamma, log, pi
 
 import numpy as np
+import torch
 
 from basic_units.heralds import Heralds
 from basic_units.levels import FLOOR, LearnedControl, Levels
+from basic_units.units.predict import VAR_FLOOR
+
+SCORINGS = ("usual", "own", "cells")
 
 
 class OwnHistory:
@@ -156,6 +160,17 @@ class TrustControl:
     heralds  optional: finds flashes that announce a change (heralds.py)
     cover    optional, tool by channel: False where a tool says nothing (tools.py). It never gets
              trust there, and its error there is not heard
+    scoring  how a tool's last prediction is heard (architecture review P1):
+             usual   Student's t around its usual error while trusted (as before)
+             own     a tool with a variance of its own (`tool_var`, finite) by that Gaussian, its
+                     variance times a calibration factor learned from its errors. A Bernoulli tool
+                     (`bernoulli`) is a Gaussian of variance p (1 - p)
+             cells   as own, but on a channel that has shown at most `values` values (rounded to
+                     3 decimals) after `warmup` steps, by the chance each tool gave the cell of the
+                     observed value (cells end half way between values). A Bernoulli tool gives
+                     p to the cell of 1. Every chance is mixed with `floor` spread over the cells
+    Whatever the scoring, `logp` keeps the log chance (or density) of the last target under
+    every tool as "cells" sees it, and `top` the chance of the highest cell, for reports.
     """
 
     def __init__(
@@ -168,8 +183,24 @@ class TrustControl:
         gate: LearnedControl | None = None,
         heralds: Heralds | None = None,
         cover: np.ndarray | None = None,
+        scoring: str = "usual",
+        floor: float = 1e-3,
+        values: int = 16,
+        warmup: int = 100,
     ):
+        if scoring not in SCORINGS:
+            raise ValueError(f"unknown scoring {scoring!r} (known: {list(SCORINGS)})")
         shape = (n_tools, n_obs)
+        self.scoring, self.floor, self._most, self._warmup = scoring, floor, values, warmup
+        self.tool_var = np.full(shape, np.inf)  # set by Levels before every observe
+        self.bernoulli = np.zeros(n_tools, dtype=bool)
+        self.calibration = np.ones(shape)
+        self._values: list[set | None] = [set() for _ in range(n_obs)]
+        self._edges: list[np.ndarray | None] = [None] * n_obs
+        self._seen = 0
+        self.discrete = np.zeros(n_obs, dtype=bool)
+        self.logp = np.zeros(shape)
+        self.top = np.full(shape, np.nan)
         self.memory, self.hold, self.gate, self.heralds = memory, hold, gate, heralds
         self._tails = np.array(tails, float)[:, None, None]
         self.on = np.ones(n_tools, dtype=bool)
@@ -259,6 +290,9 @@ class TrustControl:
         every = -(tails + 1) / 2 * np.log1p(square / (tails * sizes)) - np.log(sizes) / 2
         every += self._norm
         fits = self._best(every)
+        if parts is not None:
+            self._learn_values(target)
+            fits = self._own(parts, target, errors, sizes, fits)
         heard = np.where(self._usable(), fits, -np.inf)  # what a tool did not cover is not heard
         ahead = self._joint() if self._pairs is None else self._pairs
         expected, came = (ahead.sum(0) * self._best(sizes)).sum(0), (ahead.sum(0) * square).sum(0)
@@ -277,6 +311,67 @@ class TrustControl:
             self.heralds.observe(target, self.trust, fits)
         self._count = self._count * fade + self.trust
 
+    # ------------------------------------------------------------ scoring by own distributions
+
+    def _learn_values(self, target: np.ndarray) -> None:
+        """Which channels take few values, found from the stream itself."""
+        self._seen += 1
+        for c, y in enumerate(np.round(np.asarray(target, float), 3)):
+            seen = self._values[c]
+            if seen is None or y in seen:
+                continue
+            seen.add(float(y))
+            if len(seen) > self._most:
+                self._values[c], self._edges[c] = None, None
+            else:
+                u = np.sort(list(seen))
+                self._edges[c] = np.concatenate([[-np.inf], (u[1:] + u[:-1]) / 2, [np.inf]])
+        ready = self._seen >= self._warmup
+        self.discrete = np.array([ready and v is not None for v in self._values])
+
+    def _own(self, parts, target, errors, sizes, fits) -> np.ndarray:
+        """Log chance (or density) of the target under every tool, as `scoring` says. Sets `logp`
+        and `top` for reports, and learns the calibration of every own variance."""
+        parts, target = np.asarray(parts, float), np.asarray(target, float)
+        nu = self._best(np.broadcast_to(self._tails, self._square.shape))
+        t_density = fits - 0.5 * log(pi)
+        own = np.isfinite(self.tool_var)
+        raw = np.maximum(np.where(own, self.tool_var, 1.0), VAR_FLOOR)
+        var = raw * self.calibration
+        gauss = -0.5 * np.log(2 * pi * var) - errors**2 / (2 * var)
+        density = np.where(own, gauss, t_density)
+        logp, top = density.copy(), np.full_like(density, np.nan)
+        bern, usual = self.bernoulli[:, None] & own, self._best(sizes)
+        for c in np.flatnonzero(self.discrete):
+            edges = self._edges[c]
+            i = int(np.clip(np.searchsorted(edges, target[c]) - 1, 0, len(edges) - 2))
+            lo, hi, top_lo = edges[i], edges[i + 1], edges[-2]
+            m = parts[:, c]
+            s_own, s_t = np.sqrt(var[:, c]), np.sqrt(usual[:, c])
+
+            def mass(a, b, m=m, s_own=s_own, s_t=s_t, c=c):
+                g = _normal_cdf((b - m) / s_own) - _normal_cdf((a - m) / s_own)
+                t = _t_cdf((b - m) / s_t, nu[:, c]) - _t_cdf((a - m) / s_t, nu[:, c])
+                return np.where(own[:, c], g, t)
+
+            p, p_top = mass(lo, hi), mass(top_lo, np.inf)
+            chance = np.clip(parts[:, c], 0.0, 1.0)
+            one = lo < 1 <= hi
+            p = np.where(bern[:, c], chance if one else 1 - chance if lo < 0 <= hi else 0.0, p)
+            p_top = np.where(bern[:, c], chance, p_top)
+            cells = len(edges) - 1
+            logp[:, c] = np.log((1 - self.floor) * np.clip(p, 0, 1) + self.floor / cells)
+            top[:, c] = p_top
+        self.logp, self.top = logp, top
+        rate = 1 / self.memory
+        ratio = np.minimum(errors**2 / raw, 100.0)
+        self.calibration = np.where(
+            own, self.calibration + rate * (ratio - self.calibration), self.calibration
+        )
+        if self.scoring == "usual":
+            return fits
+        return density if self.scoring == "own" else logp
+
     def value(self, features: np.ndarray | None) -> np.ndarray:
         usable = self._usable()
         self.trust = self.trust * usable
@@ -290,3 +385,18 @@ class TrustControl:
             return self.ahead
         self.gate.on, self.gate.cover = self.on, self.cover
         return self.gate.value(features, np.log(self.ahead + 1e-9))
+
+
+def _normal_cdf(x: np.ndarray) -> np.ndarray:
+    return torch.special.ndtr(torch.as_tensor(np.asarray(x, float))).numpy()
+
+
+def _t_cdf(x: np.ndarray, nu: np.ndarray) -> np.ndarray:
+    """Student's t CDF for 2 and 5 degrees of freedom (closed forms); a normal for any other."""
+    x = np.asarray(x, float)
+    with np.errstate(invalid="ignore"):
+        two = 0.5 + x / (2 * np.sqrt(2 + x**2))
+        th = np.arctan(x / np.sqrt(5))
+        five = 0.5 + (th + np.sin(th) * np.cos(th) * (1 + 2 / 3 * np.cos(th) ** 2)) / pi
+    two = np.where(np.isinf(x), (np.sign(x) + 1) / 2, two)
+    return np.where(nu == 2, two, np.where(nu == 5, five, _normal_cdf(x)))

@@ -55,6 +55,7 @@ class UnitTool:
         self.covers[self.out[self._rows]] = True
         self.var = np.full(n_obs, np.inf)  # the unit's own variance, inf where it says nothing
         self.cost = getattr(unit, "cost", 0)
+        self.family = getattr(unit, "family", "gaussian")  # "bernoulli": the mean is a chance
 
     def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
         obs = np.asarray(obs, float)
