@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Basic neural units for predicting the next state of a small rule-driven world"
 requires-python = ">=3.12"
 dependencies = [
+    "mujoco==4.1.0",
     "numpy>=2.5.5",
     "pyyaml>=6.0.4",
     "torch>=2.15.0",
