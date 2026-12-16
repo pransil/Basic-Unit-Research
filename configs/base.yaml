@@ -83,6 +83,8 @@ levels:                 # for mix, stack and greedy: an experiment, not in the S
     bank: {groups: ["*"], feed: [lamps, signal_*, cue_*, effect_*, decoy_*], taus: 8, longest: 3000, order: 3}
     change: {groups: [steady, drift, regime, jumps], hazard: 0.002, max_run: 200}
     pairer: {watch: [signal_*, cue_*, effect_*, decoy_*], threshold: 10}
+    rule: {groups: ["*"], warm: 200, q: 1.0e-7, gate_values: 2}   # units/ssm.py (P2 pilot)
+    periodic: {groups: ["*"], periods: 12, memory: 3000, evidence: 500}
   select: null          # place the units of `use` that are new units by utility, not by `units`'
                         # groups (selection.py): {warmup, every, window, min_gain, price, start,
                         # events, longest}

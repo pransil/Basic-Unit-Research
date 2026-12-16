@@ -29,9 +29,10 @@ from basic_units.units.decay_bank import DecayBank, log_taus
 from basic_units.units.lookup import LookupTable
 from basic_units.units.pairer import Pairer
 from basic_units.units.predict import Prediction
+from basic_units.units.ssm import PeriodicUnit, RuleUnit
 from basic_units.units.symbols import Symbolizer
 
-UNITS = ("lookup", "counts", "bank", "change", "pairer")
+UNITS = ("lookup", "counts", "bank", "change", "pairer", "rule", "periodic")
 
 
 class UnitTool:
@@ -55,11 +56,16 @@ class UnitTool:
         self.covers[self.out[self._rows]] = True
         self.var = np.full(n_obs, np.inf)  # the unit's own variance, inf where it says nothing
         self.cost = getattr(unit, "cost", 0)
+        if hasattr(unit, "focus"):  # it learns where it is trusted, and where others were surprised
+            self.focus, self.seeks = np.ones(n_obs), True
 
     def step(self, obs: np.ndarray, target: np.ndarray | None = None) -> np.ndarray:
         obs = np.asarray(obs, float)
         if not len(self.out):  # the world has none of the channels this unit is for
             return np.zeros(len(obs))
+        if "focus" in vars(self):
+            focus = np.broadcast_to(np.asarray(self.focus, float), (len(obs),))
+            self.unit.focus = focus if self.feed is None else focus[self.feed]
         p = self.unit.step(obs if self.feed is None else obs[self.feed])
         mean = np.zeros(len(obs))
         cs = self.out[self._rows]
@@ -108,6 +114,14 @@ def make_unit_tool(name: str, cfg: dict, groups: dict[str, slice], n_obs: int) -
         cs = pick(u["groups"], groups)
         settings = {"hazard": u["hazard"], "max_run": u["max_run"]}
         return UnitTool(PerChannel(lambda: ChangeDetector(1, **settings), len(cs)), n_obs, cs, cs)
+    if name == "rule":
+        cs = pick(u["groups"], groups)
+        unit = RuleUnit(n_obs, cs, warm=u["warm"], q=u["q"], gate_values=u["gate_values"])
+        return UnitTool(unit, n_obs, None, cs)
+    if name == "periodic":
+        cs = pick(u["groups"], groups)
+        unit = PeriodicUnit(len(cs), range(1, u["periods"] + 1), u["memory"], u["evidence"])
+        return UnitTool(unit, n_obs, cs, cs)
     cs = pick(u["watch"], groups)
     return UnitTool(Pairer(n_obs, cs, threshold=u["threshold"]), n_obs, None, cs)
 
@@ -121,6 +135,8 @@ def make_group_tool(name: str, cfg: dict, groups: dict[str, slice], n_obs: int):
 
     if name not in UNITS:
         raise ValueError(f"unknown unit {name!r} (known: {list(UNITS)})")
+    if name in ("rule", "periodic"):
+        raise NotImplementedError(f"{name}: placement by utility is not built yet (P2 pilot)")
     u = cfg["levels"]["units"][name]
     gs = {g: list(range(s.start, s.stop)) for g, s in groups.items() if s.stop > s.start}
     if name in ("lookup", "counts"):
