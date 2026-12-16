@@ -1,19 +1,59 @@
 # SPEC: Basic units for predicting the next state of the world
 
+Version 2 (2026-12-16): §1, §7.4, §7.5 and §11 are new; the rest is the phase 1 design.
+
 Design and milestone plan. The research review behind it is the "Back to Basics" doc
 (https://claude.ai/artifact/Ptbp5rR19mTp3N3bBs9VyK); section numbers below say "review §n" where
 they lean on it. **Changing what this file says the system does is the user's call** (§11).
 
-## 1. Goal
+## 1. Mission, goals and principles
 
-Find a small tool set of basic units that, combined, predict the next state of the world (SoW)
-from sensors better than standard backprop units alone, and that learn what to pay attention to.
+Version 2 of this section (2026-12-16) comes from the "How we decide" doc
+(https://claude.ai/artifact/39psiUMLsyNk8uAQCzjcMQ), as edited and approved by the user. Their answers are recorded in
+`docs/decisions/2026-12-16-how-we-decide.md`.
 
-Phase 1 (this spec) works on the units themselves, so the prediction target is the **raw next
-observation**. Latent (JEPA-style) targets, top-down predictive coding and action come in later
-phases, once the tool set exists (§8, "Later").
+**Mission:** predict the coming states of a partly observed world, with an honest measure of uncertainty, well
+enough to reach goals in it, using a small set of basic units placed where they earn their keep.
 
-The units under study:
+### 1.1 Goals, in priority order
+
+Prediction matters most, because it directly decides how well goals are reached. Prediction with uncertainty (G1,
+G2) ranks above goals (G6) until the worlds have goals. There are no goal behaviours yet; they come later.
+
+| # | Goal | How it is measured |
+| --- | --- | --- |
+| G1 | Predict the next state of the world (SoW) from sensors, with zero error where possible | Prequential error as a ratio to the oracle and to persistence, plus external baselines (§7) |
+| G2 | When prediction is uncertain, tell apart what is unknown because of randomness from what is unknown because information is incomplete. **G2.1** When prediction is uncertain, predict several possible future SoWs, each with a probability. **G2.2** Every predicted SoW must follow the rules of physics | Bits (Gaussian NLL, or the code length under the predicted mixture) next to MSE; calibration |
+| G3 | Learn what to attend to and what to ignore | Precision on noise and decoy channels falls toward zero; a lamp gains precision only while it carries information; under a sensing budget, the right thing is read at the moments that matter |
+| G4 | Find whether a variety of units is needed, and the smallest set that does the job, placed on channels by utility | Gain per unit in the registry, against the baseline panel |
+| G5 | Adapt fast: SoW predictions can change quickly because of unexpected input. Regime changes are picked up as soon as possible, and a pattern is learned from one or two examples | Steps to recover after a change, against the oracle; error on a pattern's 1st, 2nd and 5th occurrence |
+| G6 | Serve goals: good prediction is necessary but not sufficient. Act to reach goals and to reduce uncertainty when it matters to a goal, with effort that follows importance | Not yet. No world gets a goal or a reward until SoW prediction is good with several SoW hypotheses, each with a probability (G2.1) |
+| G7 | Predict the next *states*, over the horizons a goal needs, not only the next step. The probabilities of the predicted SoWs will likely fall the farther ahead they are | Error and bits at several horizons (for example 1, 10 and 30 steps) |
+
+### 1.2 Principles
+
+| # | Principle |
+| --- | --- |
+| P1 | Performance comes before biological plausibility |
+| P2 | Build in what is known. If a robot in the real world would do better by building in physics (gravity, f = ma, friction), do it here. Predictions must stay inside what is physically possible (G2.2). Built-in physics models are units like any other: they enter the pool and earn their place by utility (P6), not as fixed structure outside selection |
+| P3 | Simple before complex. Apply the tool that cuts the error most, then the best tool for what is left, and stop when the remaining error no longer matters to the goal |
+| P4 | Average the tools while examples are few, and choose later |
+| P5 | The weights of the tools must be able to change quickly. "Weights" here means the importance a signal is given right now, similar to attention, not the long-term learned weights |
+| P6 | Units go on channels by utility, never by hand. Selection runs like evolution, over generations, and is revisited rarely. Keep a record of every unit, kind and sensor (`registry/`) |
+| P7 | Uncertainty is acceptable when it does not affect the goal. When it does, plan actions that reduce it |
+| P8 | Effort follows importance. Critical goals get more compute, more tries and more creativity when progress stalls |
+| P9 | PyTorch and NumPy, unless there is a good reason otherwise. Outside libraries are fine for one-off comparisons, and anything that earns a place moves to PyTorch or NumPy. MuJoCo is the physics simulator (`docs/decisions/2026-12-16-simulator-mujoco.md`) |
+| P10 | Choose hardware and tools by benchmark, not by expectation |
+| P11 | Evidence over argument: tests first, and every claim cites an artifact (a test, a RESULT line or a run's metrics) |
+| P12 | A result that would change direction gets an independent critic before it is acted on |
+
+### 1.3 Phase 1
+
+Phase 1 (§2 to §8) worked on the units themselves, so its prediction target was the **raw next observation**.
+Latent (JEPA-style) targets, top-down predictive coding and action come in later phases. Physics-constrained
+prediction lives in `basic_units/physics/` (`docs/decisions/2026-12-16-physics-here-and-world-v2.md`).
+
+The phase 1 units:
 
 | Unit | Learns | Forgets | Review |
 | --- | --- | --- | --- |
@@ -25,7 +65,7 @@ The units under study:
 
 ## 2. Environment
 
-- Python 3.12, PyTorch, NumPy, managed with `uv`. No other ML framework.
+- Python 3.12, PyTorch, NumPy, managed with `uv`. No other ML framework. MuJoCo 4.1 for physics.
 - Runs locally on an Apple M4 MacBook Pro, 36 GB unified memory. Tests run on CPU.
 - These models are tiny (thousands of parameters) and step one observation at a time. Expect CPU
   to beat MPS here, but benchmark before choosing (§9.6). fp32 throughout.
@@ -156,7 +196,7 @@ write threshold.
 - **Persistence**: predict o_{t+1} = o_t.
 - **Linear AR**: least squares on the last `K` observations.
 
-### 7.2 Metrics (each over at least 5 seeds; mean and spread)
+### 7.2 Phase 1 metrics (each over at least 5 seeds; mean and spread)
 
 - Prequential next-step MSE, overall and per channel group (retina, lamps, noise), as a ratio to
   the oracle.
@@ -175,6 +215,43 @@ write threshold.
    memories.
 3. With +P, noise-channel precision falls toward zero, and a lamp's precision rises only while it
    carries information.
+
+### 7.4 Win rule
+
+A design replaces the current one when all of the following hold. The rule holds until goal behaviour is
+introduced (G6), when it will change.
+
+1. **It is better on the primary metric.** That metric is prequential bits per step on held-out seeds, with the MSE ratio to the oracle reported next to it. The mean difference, paired by seed, is more than 2 standard errors, over at least 5 seeds never used for tuning.
+2. **It does no harm elsewhere.** On every other world it is no more than 2% worse than the current design. It never loses to persistence.
+3. **It holds up on a held-out world**, one that no unit was designed for.
+4. **Its cost is in proportion.** If it more than doubles the milliseconds per step, the user weighs the gain.
+5. **On a tie, the simpler design stays.**
+6. **An ablation shows which part carries the gain** when the design combines several parts.
+
+### 7.5 How experiments are designed
+
+An experiment answers one question that a goal or a decision needs. Its method and pass mark are written down
+before it runs.
+
+1. **Pre-register.** In the experiment file, before running, write:
+    - the outcome as one testable sentence;
+    - the metric and the threshold;
+    - the seeds;
+    - the result that would drop the idea.
+2. **Tests come first,** and are seen to fail before the code is written.
+3. **Tune and score on separate seeds.** In practice, tuning uses seeds 0 to 3, and scoring uses 500 to 504 or 100 to 109.
+4. **Report at least 5 seeds,** with the mean and the spread. Report the oracle, persistence and linear AR with every result, plus the baseline panel where it applies.
+5. **Score prequentially.** A prediction is logged before its target is seen, and every loss term is logged.
+6. **Check the instrument first.** Run a positive control, a known difference that the metric must detect.
+7. **Count the events.** Report the pushes, motif occurrences or regime changes per seed. Too few to separate at 2 standard errors means more seeds or longer streams, not a claim.
+8. **Check for leaks.** Write a test that no input carries information about the future.
+9. **Compare with the simplest strong baseline** that has the same information, for example a plain Kalman filter for physics worlds.
+10. **State the compute budget up front.**
+11. **Send results that change direction to an independent critic** (P12).
+12. **Keep the records.**
+    - Runs live outside git, each with its config, git SHA, seed and `metrics.jsonl`.
+    - Write one file per experiment.
+    - Update the registry entry of each unit the experiment tested, and stamp the retests it completed.
 
 ## 8. Milestones
 
@@ -226,15 +303,61 @@ basic_units/
   models.py   M0..M3 assembled from units
   run.py      online loop, logging      eval.py  metrics, baselines
   utils/      config, seeds, run dirs
+  physics/    MuJoCo table worlds, scorer, Kalman baseline, joint particle filter
 configs/      base.yaml + one per experiment
 tests/        test_<module>.py
 experiments/  one note per experiment     docs/decisions/  one file per §9 decision
 docs/milestones/
 ```
 
-## 11. Working notes for the implementer
+## 11. How decisions are made
+
+### 11.1 Who decides what
+
+- **The user** decides goals, principles, this file, the §9 items, and any choice that changes direction. Record each decision in `docs/decisions/`, with the options that were not taken. Ask with options and a recommendation.
+- **The working sessions** decide implementation details. Every PR, and every milestone summary, lists them under "Choices made in this thread, not by the user", and the user can overrule any of them. This list is enough; these choices need not come to the user first.
+- **Selection** decides which unit goes on which channel. It works by utility, in `basic_units/selection.py` and `registry evolve`, never by a person.
+
+### 11.2 What a decision weighs
+
+1. The goals and principles (§1).
+2. The record: run `registry review` at the start of planning.
+3. Experiments: the write-ups in `experiments/` and their runs.
+4. Baselines: the oracle, persistence and linear AR, plus the panel (best tool in hindsight, Fixed Share, RLS, a Kalman filter, an online GRU or LSTM). Chronos and OneNet are run at milestones.
+5. Cost: milliseconds per step on the M4.
+
+Between designs, the win rule (§7.4) decides.
+
+### 11.3 How worlds are designed
+
+A world exists to test a goal. It is generated from a config and a seed, and it knows its own rules well enough to
+give a best-achievable score.
+
+The rules in force:
+- It is rule-driven and deterministic by seed, with ground truth saved for every hidden quantity.
+- It has layers of increasing subtlety, so that each unit type has something it should be best at.
+- The balance between sequence and chance shifts over time. Shifts come at random, or are announced by a signal, either at once or after a delay. Delays vary, with a mean and a spread.
+- Which signal announces which change is not given, and decoy channels flash for no reason.
+- Regimes can come back.
+- Physics worlds add three things:
+    - hard physical constraints;
+    - other actors, whose actions and predictability must be learned;
+    - partial observation, with occlusion and a sensing budget.
+
+Checklist for a new world, or a new version of one:
+1. **Purpose.** Which goal (G1 to G7) and which question the world tests.
+2. **A bound.** An oracle, or, where none is exact (hidden parameters), an oracle given the true parameters.
+3. **A self-test.** Before any model runs on it, test that the world does what it claims.
+4. **Enough events per seed** to measure the effect the world is meant to show.
+5. **Noise and decoys,** so that attention (G3) is always tested.
+6. **At least one held-out world** that no unit was designed for.
+7. **A goal hook,** a reward or goal signal that a later phase can switch on (G6).
+8. **A version number** and a change log. Keep the old streams.
+9. **The simulator chosen by benchmark,** with steps per second recorded.
+
+### 11.4 Working notes for the implementer
 
 - Test before claiming something works. Every milestone needs tests that pass.
 - A claim ("learns", "beats persistence") cites a test result or a run's `metrics.jsonl`.
-- Ask before changing any item in §9, then record the answer in `docs/decisions/`.
+- Ask before changing any item in §9 or §1, then record the answer in `docs/decisions/`.
 - Keep units independent: each can be tested alone on CPU with tiny inputs.

@@ -7,8 +7,10 @@ Guidance for Claude Code sessions in this repo.
 Research on basic neural units for predicting the next state of the world: slow backprop units,
 time-dependent (leaky) units, fast one-shot units that decay unless they keep helping prediction,
 and gates that weight them. Tiny PyTorch models on a rule-driven 1-D toy world, learned online.
-**`SPEC.md` is the design and milestone plan (M0 to M7).** The research review behind it is linked
-at the top of SPEC.md. Runs on an Apple M4 (36 GB); tests run on CPU.
+**`SPEC.md` is the design and milestone plan.** Its §1 states the mission, goals (G1 to G7) and principles
+(P1 to P12); §7.4 is the win rule between designs; §7.5 how experiments are designed; §11 who decides what and how
+worlds are designed. Read §1 before planning anything. The research review behind it is linked at the top of SPEC.md.
+Physics-constrained prediction (MuJoCo) lives in `basic_units/physics/`. Runs on an Apple M4 (36 GB); tests run on CPU.
 
 ## The floor: every change
 
@@ -16,8 +18,9 @@ at the top of SPEC.md. Runs on an Apple M4 (36 GB); tests run on CPU.
    green CI. No direct pushes to `main` once CI exists (M0).
 2. **Tests first, through `./test`.** Every new module arrives with tests that were seen to fail
    first. Never run bare `pytest` as the definition of passing.
-3. **SPEC §9 items and SPEC.md itself are the user's call.** Ask with options and a
-   recommendation, then record the answer in `docs/decisions/<YYYY-MM-DD>-<slug>.md`.
+3. **SPEC §1 and §9 items and SPEC.md itself are the user's call.** Ask with options and a
+   recommendation, then record the answer in `docs/decisions/<YYYY-MM-DD>-<slug>.md`. Every PR lists the
+   choices made in the session, not by the user, under "Choices made in this thread, not by the user" (SPEC §11.1).
 4. **A claim needs an artifact.** "Works", "learns" and "beats persistence" cite a test, a `./test`
    RESULT line, or a run's `metrics.jsonl`. Reading code shows what *can* happen; only an
    artifact shows what *did*.
@@ -74,6 +77,10 @@ See SPEC §10. One package, `basic_units/`: `world/`, `units/`, `models.py`, `ru
   shared index tables.
 - **Runs live outside git** (default `~/devel/basic-units/runs/`), one dir per run with the
   resolved config, git SHA, seed and `metrics.jsonl`.
+- **Experiments follow SPEC §7.5**: pre-register (outcome, metric, threshold, seeds, what would drop the idea), check
+  the instrument with a positive control, count the events, test for leaks, compare with the simplest strong
+  baseline, state the budget. A result that would change direction gets an independent critic (P12).
+- **A new world or world version follows the checklist in SPEC §11.3.**
 - For anything beyond a one-line fix: say the outcome in one testable sentence, list units with
   their inputs and outputs, write the tests, see them fail, then write the code. The `/builder`,
   `/experiment` and `/verify` skills in `pransil/jepa-world-1/.claude/skills/` are the model for
