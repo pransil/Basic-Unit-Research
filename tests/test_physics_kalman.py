@@ -64,3 +64,14 @@ def test_runs_on_world_v2_with_a_budget():
     assert not np.isnan(r["pred"][:-1, box]).any()
     s = shared.score(w, r["pred"], seen=~np.isnan(seen_obs))
     assert np.isfinite(s["pos/all/rmse_mm"])
+
+
+def test_a_resting_box_gets_the_resting_process_noise(w1):
+    f = kalman.Tracker(w1, q_rest=1e-4)
+    f.start(np.zeros((len(w1["mass"]), 4)))
+    f.predict()
+    v = f.variance()
+    f2 = kalman.Tracker(w1)
+    f2.start(np.zeros((len(w1["mass"]), 4)))
+    f2.predict()
+    assert v[0, 2] < f2.variance()[0, 2]

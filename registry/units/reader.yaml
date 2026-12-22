@@ -1,0 +1,30 @@
+name: reader
+what: Chooses which boxes to read under world v2's sensing budget (2 of 5 a step), between the filter's
+  prediction and its update (goal G3).
+file: basic_units/physics/attention.py
+variants:
+  round_robin: boxes in turn (the baseline)
+  learned: 'worth = P(read returns a reading) * (information + 2 * predicted misfit); misfit by RLS on cues,
+    readability by logistic regression on soft x bins; 20% random picks'
+  stalest_readable: round robin weighted by the learned chance that a read returns a reading
+  pusher_near: hand-made; round robin plus a 2-step bonus near the pusher
+  hindsight: positive control, uses the truth
+  lookahead: positive control, Kalman only, uses the next reading
+suits:
+- worlds where some boxes can be read and others not, and what to read decides what is known
+strengths:
+- 'pusher_near beats round robin by 0.083 ± 0.021 bits per box-step on seeds 500 to 504 with the Kalman filter
+  (3.9 SE): the pusher cue carries value (experiments/2026-12-16-attention.md).'
+- 'The oracles beat round robin by 0.39 to 0.68 bits: there is headroom, and bits see reading choices.'
+weaknesses:
+- 'The learned reader does not beat round robin: 0.073 ± 0.056 bits behind with the Kalman filter, 0.40 ± 0.14
+  behind with the joint particle filter. Pre-registered drop rule met (experiments/2026-12-16-attention.md).'
+- Learned readability from predicted positions starves boxes whose prediction sits in the occluder.
+- Readers that rank by the filter's variance read the wrong boxes; variance is belief, not error.
+evidence:
+- experiments/2026-12-16-attention.md
+retest_when:
+- code_changed: basic_units/physics/attention.py
+  sha256: ab8dea200e20a0e6f8c270ab6a889cdaca12cffab13604c6e44441646b1377b2
+- note: A learned bonus on top of round robin, or a cue model trained on round robin's unbiased reads, or a
+    calibrated joint filter.
